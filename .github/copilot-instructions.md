@@ -29,6 +29,14 @@ Complete the assigned, well-scoped GitHub issue as a **reviewable PR** on an iso
 5. Submit a PR describing scope, actual commands and outcomes, limitations, screenshots/evidence when safe, migration/deployment gates, risks, and owner verification instructions. An old passing run does not validate a newer commit.
 6. Leave Production migration, Auth hook settings, SMTP/Turnstile configuration, Vercel releases, Keychain enrollment, and each package publication to a **separately authorized owner-operated step**.
 
+## Integration testing practices
+
+- Confirm mutations using canonical persisted or rendered state, not retained success messages. Reuse shared local Auth and isolation helpers; keep host and guest sessions in separate contexts and preserve real local Auth, database and Storage.
+- Account for hydration, polling intervals and backoff, canceled requests, navigation and native lifecycle events. Use observable readiness, deterministic barriers and bounded waits instead of timing guesses; maintain meaningful concurrency.
+- Classify setup, test and application failures from evidence before changing code. Do not blanket-retry tests, repeatedly request private content to make a denial pass, or weaken security, capacity, CAPTCHA, rate-limit or no-store assertions.
+- Report safe stage, response-category and reconciliation diagnostics without credentials, recovery links, private content, full DOM or unredacted traces. Retain the workflow's artifact allowlist. Record repeatability commands, outcomes and intermittent failures; see [development environments](../docs/development-environments.md).
+- Applied migrations are immutable: add a new migration when a schema change is authorized, never rewrite an applied one. Report the actual independent CI result and commit SHA; distinguish current-head evidence from prior runs and explicitly identify unverified behavior.
+
 ## Source-of-truth security boundaries
 
 For implemented lobby authorization and data model consult [lobby persistence](../docs/architecture/lobby-persistence.md). For private mystery and version-pinning design consult [content architecture](../docs/architecture/mystery-content-architecture.md). Use [source code](../src/lib/) and [migrations](../supabase/migrations/) to verify executable behavior, and [Production operations](../docs/production-operations.md) for live status.

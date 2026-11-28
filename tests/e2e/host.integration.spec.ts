@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { configureTurnstile, requestMagicLink, signIn, verifiedSubmit } from "./local-auth";
 import { isolateLocalRateLimits, localJoinRateLimited } from "./local-isolation";
 
@@ -16,8 +16,9 @@ async function admissionCategory(page: Page): Promise<string> {
   return "timeout";
 }
 
-async function newTestContext(browser: Browser) {
-  const context = await browser.newContext({ baseURL: "http://127.0.0.1:3000" });
+async function newTestContext(browser: Browser, testInfo: TestInfo) {
+  const { viewport, isMobile, hasTouch } = testInfo.project.use;
+  const context = await browser.newContext({ baseURL: "http://127.0.0.1:3000", viewport, isMobile, hasTouch });
   await configureTurnstile(context);
   return context;
 }
@@ -70,7 +71,7 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     await expect(page.getByRole("region", { name: "New invite" })).toHaveCount(0);
 
     stage = "host B isolation";
-    const other = await newTestContext(browser);
+    const other = await newTestContext(browser, testInfo);
     try {
       const otherPage = await other.newPage();
       await signIn(otherPage);
@@ -90,7 +91,7 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     }
 
     const makeGuest = async (displayName: string, code: string) => {
-      const context = await newTestContext(browser);
+      const context = await newTestContext(browser, testInfo);
       guestContexts.push(context);
       const guestPage = await context.newPage();
       await guestPage.goto("/join");
@@ -101,9 +102,11 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     };
 
     stage = "invite fragment and first guest admission";
-    const guestContext = await newTestContext(browser);
+    const guestContext = await newTestContext(browser, testInfo);
     guestContexts.push(guestContext);
     const guestPage = await guestContext.newPage();
+    expect(guestPage.viewportSize()).toEqual(testInfo.project.use.viewport);
+    expect(await guestPage.evaluate(() => navigator.maxTouchPoints > 0)).toBe(Boolean(testInfo.project.use.hasTouch));
     const guestRequestUrls: string[] = [];
     guestPage.on("request", (request) => guestRequestUrls.push(request.url()));
     await guestPage.goto(joinLink.href);
@@ -189,20 +192,35 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     snapshot.memberships[0].assignedCharacter = null;
     let firstRequestStarted!: () => void;
     const firstRequest = new Promise<void>((resolve) => { firstRequestStarted = resolve; });
+    let releaseFirst!: () => void;
+    const firstRelease = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let firstFinished!: () => void;
+    const firstCompletion = new Promise<void>((resolve) => { firstFinished = resolve; });
     let intercepted = 0;
     await guestPage.route("**/join/sync", async (route) => {
       if (++intercepted === 1) {
         firstRequestStarted();
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        await route.fulfill({ json: snapshot }).catch(() => {});
+        try {
+          await firstRelease;
+          await route.fulfill({ json: snapshot }).catch(() => {});
+        } finally {
+          firstFinished();
+        }
       } else {
         await route.continue();
       }
     });
     await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
     await firstRequest;
-    await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
-    await guestPage.waitForTimeout(1200);
+    try {
+      const freshResponse = guestPage.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/join/sync" && response.status() === 200);
+      await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
+      await freshResponse;
+    } finally {
+      releaseFirst();
+    }
+    await firstCompletion;
     await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible();
     await guestPage.unroute("**/join/sync");
     const guestPublicHtml = await guestPage.content();
@@ -255,7 +273,7 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
       path: testInfo.outputPath("guest-session-preserved.png"),
       fullPage: true,
     });
-    const hostLoginContext = await newTestContext(browser);
+    const hostLoginContext = await newTestContext(browser, testInfo);
     guestContexts.push(hostLoginContext);
     const hostLoginPage = await hostLoginContext.newPage();
     const hostMagicLink = await requestMagicLink(hostLoginPage);
@@ -280,8 +298,8 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     if (!recoveryToken) throw new Error("Recovery credential unavailable");
     stage = "host-assisted recovery browser setup";
     const recoveryContexts = await Promise.all([
-      newTestContext(browser),
-      newTestContext(browser),
+      newTestContext(browser, testInfo),
+      newTestContext(browser, testInfo),
     ]);
     guestContexts.push(...recoveryContexts);
     const recoveryPages = await Promise.all(recoveryContexts.map((context) => context.newPage()));
@@ -340,8 +358,8 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     for (let index = 1; index <= 5; index++) {
       fillers.push(await makeGuest(`Guest ${index}`, code));
     }
-    const finalOneContext = await newTestContext(browser);
-    const finalTwoContext = await newTestContext(browser);
+    const finalOneContext = await newTestContext(browser, testInfo);
+    const finalTwoContext = await newTestContext(browser, testInfo);
     guestContexts.push(finalOneContext, finalTwoContext);
     const finalOne = await finalOneContext.newPage();
     const finalTwo = await finalTwoContext.newPage();
