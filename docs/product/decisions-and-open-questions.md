@@ -53,6 +53,17 @@ For every scope-bearing issue/PR, reference relevant decision IDs and acceptance
 | `D-033` | Pre-start reassignment remains allowed with warning about previously disclosed private information; no dossier-read lock. | Owner approval 2026-11-26; D-025 remains in force |
 | `D-034` | Maintain future real Blackwood content in a separate private GitHub repository. | Owner approval 2026-11-26; O-033 remains open |
 | `D-035` | M2.2 engineering completion uses synthetic content; real Blackwood publication is separate. | Owner approval 2026-11-26; no Production action authorized |
+| `D-036` | Phase progression is irreversible and forward-only; consequential transitions require explicit host confirmation; a restart, if supported, is a new party. | Owner approval in M3.1 discussion; #76. Resolves phase reversal portion of O-018; no automatic advancement. |
+| `D-037` | Start readiness requires a valid published package and eight distinct eligible participants assigned to all eight unique roles. No force start, presence, individual ready confirmations, dossier receipts or notification requirements. | Owner approval in M3.1 discussion; #76. Roster readiness only; host determines social readiness. |
+| `D-038` | Starting character knowledge and authorized released clues remain available while authorized; objectives are current-act only; murderer briefing remains private to assigned murderer from ACT_1 onward before reveal. | Owner approval in M3.1 discussion; #76. Extends D-023/D-028; no offline private access. |
+| `D-039` | Advisory host pacing: at least two hours of gameplay, 30-minute targets for each of three acts and combined accusations/reveal finale; arrival/preparation extra. No time-triggered phase change. | Owner approval in M3.1 discussion; #76. Supersedes P-002; exact pause/extension semantics remain open. |
+| `D-040` | Hybrid public narration: host reads aloud; players can reference the same released public announcements. Public and authorized private act content becomes available at committed phase transition, without separate acknowledgment or release action. | Owner approval in M3.1 discussion; #76. No future-act preload. |
+| `D-041` | Generic in-app and Web Push notices for assignment and phase changes; no role-specific wording, private content, read receipts or mandatory acknowledgment. | Owner approval in M3.1 discussion; #76. Push is advisory change notice, not authorization. |
+| `D-042` | PWA installation and notification permission encouraged but optional; unsupported/declined devices can fully participate. | Owner approval in M3.1 discussion; #76. Not a readiness condition. |
+| `D-043` | Mid-game recovery rebinds the same participant and role, preserving progress and released-content entitlement; old identity loses future access and notification binding. No post-start new admission, removal, replacement or reassignment; remaining players may continue. | Owner approval in M3.1 discussion; #76. Extends D-025; already delivered secrets cannot be recalled. |
+| `D-044` | Hosts and players may belong to multiple independent simultaneous parties. Optional host-defined party names distinguish events; navigation and notification routing are party-scoped. | Owner approval in M3.1 discussion; #76. No cross-party entitlement. Lock-screen custom name policy subject to privacy review. |
+| `D-045` | Graceful connectivity degradation: last-known public state may be shown as stale; private information requires fresh online authorization; reconnect reconciles existing identity; no queued offline gameplay commands. | Owner approval in M3.1 discussion; #76. Preserves M2.2 private lifecycle boundaries. |
+| `D-046` | Own standards-based Web Push on existing Next.js/Supabase infrastructure; private subscriptions and asynchronous delivery; no managed notification vendor; delivery failure never blocks gameplay. | Owner approval in M3.1 discussion; #76. Exact scheduler, retry/retention and operational limits remain technical proposals. |
 
 **Caution on D-011–D-013:** They are stable, repeatedly stated design requirements, but specific UI details, automatic gates and exact schema remain proposals/open items.
 
@@ -61,7 +72,7 @@ For every scope-bearing issue/PR, reference relevant decision IDs and acceptance
 | ID | Proposal | What it implies / what is NOT yet confirmed |
 |---|---|---|
 | `P-001` | First full Blackwood prototype is **exactly 8 players** | **Adopted for first Blackwood game via D-022**; 6–10 remains future roadmap without authored variants |
-| `P-002` | Game lasts ~90 minutes, Act I 20, Act II 25, Act III 25, finale 20 | Suggested pacing only; no forced automatic transitions |
+| `P-002` | Superseded by D-039: at least 120 minutes, 30-minute targets for each act and combined finale | Suggested pacing only; no forced automatic transitions |
 | `P-003` | Three acts, accusation phase, reveal, completion | Specific phase enum and locking implementation open |
 | `P-004` | One authored Blackwood mystery, Edmund as NPC victim, Theodore as culprit | Story draft created in conversation; needs narrative/editorial signoff |
 | `P-005` | Three short host-readable public events plus theatrical final reveal | Scripts are draft content, subject to playtest |
@@ -81,7 +92,7 @@ For every scope-bearing issue/PR, reference relevant decision IDs and acceptance
 | `P-019` | Public root marketing site and `app.` gameplay subdomain | Structure preferred; separate deployments/codebases not required |
 | `P-020` | Content review, authorization tests and eight-person playtest before calling mystery ready | Quality gate proposed and strongly recommended |
 | `P-021` | Dark charcoal/gold/burgundy visual direction with optional Art Deco / 1920s aesthetic | Visual concept, no finalized brand system |
-| `P-022` | A guest uses app only ~5–10 minutes in a 90-minute party | An experiment target, not observed or enforceable |
+| `P-022` | A guest uses app briefly during a two-hour or longer party | An experiment target, not observed or enforceable |
 | `P-023` | Host setup under 10 minutes | An experiment target, not observed |
 | `P-024` | Public repo eventually to showcase technical and AI-augmented workflow abilities | Visibility date, asset/license/public content strategy OPEN |
 | `P-025` | Server-bundled immutable content package plus Postgres release state | **Superseded by D-026:** chosen private-object-store + Postgres design avoids placing future spoilers in public Git or every Vercel deployment |
@@ -113,7 +124,7 @@ App authentication is served from `https://app.onekillerparty.com`; the owner co
 | `O-015` | Does Act III expose Theodore too decisively? | Mystery tension | Playtest and add only approved, truthful alternative suspicions |
 | `O-016` | What are complete per-act objectives and relationships for eight roles? | Repeated interaction and equality of participation | Author in a dedicated content issue before playtest |
 | `O-017` | How is missing-vote/abandoned-device handling performed? | Accusation lock and ending | Host sees pending count and explicit force-lock only with warning |
-| `O-018` | Are accusation answers irrevocable? Can host undo a phase or reveal? | Data model, UI states and fairness | Irrevocable submission, one-way reveal |
+| `O-018` | Are accusation answers irrevocable? Phase reversal resolved by D-036 (not allowed). | Data model, UI states and fairness | Irrevocable submission remains a proposal; forward-only phases confirmed |
 | `O-019` | What is the minimal set of motive/method options and final scoring? | Multiple-choice hints risk spoiling deduction | Start with 5/3/2, evaluate after playtest |
 | `O-020` | Should optional side clues or public confrontation choices affect game state? | Branching complexity | No branching state in v0.1; social-only optional objectives |
 | `O-021` | Is a pause allowed during accusations/reveal? What do clocks do? | State machine precision | Pause affects pacing in acts only |
@@ -179,7 +190,7 @@ App authentication is served from `https://app.onekillerparty.com`; the owner co
 
 ## 8. Suggested first issues (not code authorization)
 
-The priority 0 and first two priority 1 rows (environment check, auth/recovery ADR, party creation and lobby, public character assignment) are delivered. The rest are open.
+Lobby, published-party and private starting-dossier engineering through M2.2 are delivered; actual mystery activation remains separate. M3 design and subsequent gameplay remain pending.
 
 | Priority | Issue scope | Dependencies and definition of done |
 |---|---|---|
@@ -188,7 +199,7 @@ The priority 0 and first two priority 1 rows (environment check, auth/recovery A
 | 1 | Party creation and basic lobby | Host creates + guest joins securely; no solution data in responses |
 | 1 | Character assignment with public-only host roster | Unique assignments, safe projections, race-condition tests |
 | 1 | M2.2 published parties and private starting dossiers | [Approved M2.2 sequence](../architecture/mystery-content-architecture.md), synthetic validation |
-| 2 | Game state engine and release contract | Versioned transitions, public/private visibility tests |
+| 2 | Game state engine, Act I and Web Push | [M3 architecture and implementation sequence](../architecture/game-engine.md), [notification design](../architecture/web-push.md) |
 | 2 | Accusation/reveal decision & implementation | Resolve `O-017`–`O-019`; test reveal gate |
 | 2 | Blackwood content editorial pass | Resolve `O-009`–`O-016`; review canonical story and complete objective matrix |
 | 3 | Eight-person real-world playtest | Record observed engagement, fairness, usability and revised content decision |
