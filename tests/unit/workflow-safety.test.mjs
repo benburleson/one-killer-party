@@ -18,7 +18,9 @@ test("local Supabase startup failures expose only categorical diagnostics", () =
   assert.match(utility, /"reset", "--local", "--no-seed"/);
   assert.match(utility, /"stop", "--project-id", "one-killer-party", "--no-backup"/);
   assert.match(utility, /run\("docker", \["info"\], process.env, true\)/);
-  assert.match(utility, /stdio: quiet \? "ignore" : "inherit"/);
+  assert.match(utility, /stdio: quiet \? \["ignore", "pipe", "pipe"\] : "inherit"/);
+  assert.match(utility, /category: \$\{category\}; raw setup output suppressed/);
+  assert.doesNotMatch(utility, /console\.(log|error)\(result\.(stdout|stderr)/);
   assert.doesNotMatch(action, /supabase status|SERVICE_ROLE_KEY|ANON_KEY/);
   // The shared step must stay unprivileged: no inputs, secrets, expressions or nested actions.
   assert.doesNotMatch(action, /\$\{\{|^inputs:|secrets\.|uses:/m);

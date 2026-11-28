@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { localEnvironment, options } from "../../scripts/local-supabase.mjs";
+import { localEnvironment, options, setupFailureCategory } from "../../scripts/local-supabase.mjs";
 
 const status = {
   API_URL: "http://127.0.0.1:54321",
@@ -40,4 +40,13 @@ test("repeatability is explicit, bounded and cannot turn into blanket retries", 
     ["browser", "--runs=4"], ["browser", "--", "--retries=3"],
     ["browser", "--", "--workers=4"], ["database", "--runs=3"], ["remote"],
   ]) assert.throws(() => options(argv));
+});
+
+test("setup failures report only allowlisted categories", () => {
+  assert.equal(setupFailureCategory("Error: toomanyrequests: secret-token-abc"), "image-pull-rate-limited");
+  assert.equal(setupFailureCategory("Bind for 0.0.0.0:54322 failed: port is already allocated"), "port-conflict");
+  assert.equal(setupFailureCategory("container is unhealthy"), "service-health-timeout");
+  assert.equal(setupFailureCategory("Cannot connect to the Docker daemon"), "docker-unavailable");
+  assert.equal(setupFailureCategory("******host failed"), "unclassified");
+  assert.equal(setupFailureCategory(undefined), "unclassified");
 });

@@ -31,12 +31,24 @@ function environment() {
   }
 }
 
+export function setupFailureCategory(output) {
+  const text = String(output ?? "");
+  if (/toomanyrequests|rate limit/i.test(text)) return "image-pull-rate-limited";
+  if (/address already in use|port is already allocated/i.test(text)) return "port-conflict";
+  if (/unhealthy|health check|timed out|timeout/i.test(text)) return "service-health-timeout";
+  if (/cannot connect to the docker daemon|docker daemon/i.test(text)) return "docker-unavailable";
+  if (/pull access denied|manifest unknown|failed to pull|error pulling/i.test(text)) return "image-pull-failed";
+  return "unclassified";
+}
+
 function run(command, args, env = process.env, quiet = false) {
   const result = spawnSync(command, args, {
-    cwd: root, env, stdio: quiet ? "ignore" : "inherit",
+    cwd: root, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+    stdio: quiet ? ["ignore", "pipe", "pipe"] : "inherit",
   });
   if (result.error || result.status !== 0) {
-    throw new Error(`Operation failed: ${command} ${args.join(" ")} (raw setup output suppressed when applicable)`);
+    const category = quiet ? setupFailureCategory(`${result.stdout ?? ""}\n${result.stderr ?? ""}`) : "see output above";
+    throw new Error(`Operation failed: ${command} ${args.join(" ")} (category: ${category}; raw setup output suppressed when applicable)`);
   }
 }
 
