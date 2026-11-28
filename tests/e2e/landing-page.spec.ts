@@ -1,13 +1,18 @@
 import { expect, test } from "@playwright/test";
 
+const externalFontHosts = ["fonts.googleapis.com", "fonts.gstatic.com"];
+
 test("landing page displays the existing headline", async ({ page }, testInfo) => {
   const externalFontRequests: string[] = [];
   page.on("request", (request) => {
-    if (["fonts.googleapis.com", "fonts.gstatic.com"].includes(new URL(request.url()).hostname)) {
+    if (externalFontHosts.includes(new URL(request.url()).hostname)) {
       externalFontRequests.push("external-font");
     }
   });
-  await page.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
+  await page.route(
+    (url) => url.protocol === "https:" && externalFontHosts.includes(url.hostname),
+    (route) => route.abort(),
+  );
   const response = await page.goto("/");
   expect(response?.ok()).toBe(true);
   await page.screenshot({
