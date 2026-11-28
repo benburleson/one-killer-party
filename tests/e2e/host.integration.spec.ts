@@ -179,6 +179,7 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     await staleHostPage.unroute("**/sync");
     stage = "guest sees assigned public character live";
     await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible({ timeout: 15000 });
+    stage = "guest recovers from malformed snapshot";
     await guestPage.route("**/join/sync", (route) =>
       route.fulfill({ json: { memberships: "malformed" } }));
     await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
@@ -187,6 +188,7 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     await guestPage.unroute("**/join/sync");
     await guestPage.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(guestPage.getByText("Reconnecting to the lobby…")).toHaveCount(0);
+    stage = "superseded guest snapshot cannot overwrite a fresh response";
     const snapshot = await (await guestPage.request.get("/join/sync")).json();
     snapshot.memberships[0].assignedCharacterId = null;
     snapshot.memberships[0].assignedCharacter = null;
