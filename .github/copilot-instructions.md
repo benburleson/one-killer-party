@@ -25,9 +25,20 @@ Complete the assigned, well-scoped GitHub issue as a **reviewable PR** on an iso
    npm run build
    ```
    Run `npx supabase db reset --no-seed`, `npx supabase test db`, relevant integration suites and desktop/mobile Playwright when the change affects Auth, DB, gameplay or UI. **Never run integration/reset tests against Production.**
+   Use `npm run local:supabase -- database` and `npm run local:supabase -- browser` for owned disposable validation; use `browser --runs=3` for explicit repeatability evidence. These commands share the CI/agent setup utility, verify local targets, configure credentials without printing them, and clean up. Do not duplicate setup in ad-hoc scripts or Markdown; consult [development environments](../docs/development-environments.md) for focused runs and explicit stack reuse.
 4. If CI fails, inspect the failed step on the **current head SHA** before guessing a fix. Avoid weakening tests, branch rules, RLS or permissions to make checks pass.
 5. Submit a PR describing scope, actual commands and outcomes, limitations, screenshots/evidence when safe, migration/deployment gates, risks, and owner verification instructions. An old passing run does not validate a newer commit.
 6. Leave Production migration, Auth hook settings, SMTP/Turnstile configuration, Vercel releases, Keychain enrollment, and each package publication to a **separately authorized owner-operated step**.
+
+## Integration testing practices
+
+- Confirm mutations using canonical persisted or rendered state, not retained success messages. Reuse shared local Auth and isolation helpers; keep host and guest sessions in separate contexts and preserve real local Auth, database and Storage.
+- Account for hydration, polling intervals and backoff, canceled requests, navigation and native lifecycle events. Use observable readiness, deterministic barriers and bounded waits instead of timing guesses; maintain meaningful concurrency.
+- Forms requiring client-generated inputs must remain disabled until those inputs exist; test server-rendered and hydrated readiness. Keep production builds free of external font-fetch dependencies and preserve font license notices.
+- For security-sensitive URL matching, parse URLs and compare exact protocol, origin or hostname; never use substring checks or unanchored regular expressions.
+- Classify setup, test and application failures from evidence before changing code. Do not blanket-retry tests, repeatedly request private content to make a denial pass, or weaken security, capacity, CAPTCHA, rate-limit or no-store assertions.
+- Report safe stage, response-category and reconciliation diagnostics without credentials, recovery links, private content, full DOM or unredacted traces. Retain the workflow's artifact allowlist. Record repeatability commands, outcomes and intermittent failures; see [development environments](../docs/development-environments.md).
+- Applied migrations are immutable: add a new migration when a schema change is authorized, never rewrite an applied one. Report the actual independent CI result and commit SHA; distinguish current-head evidence from prior runs and explicitly identify unverified behavior.
 
 ## Source-of-truth security boundaries
 
