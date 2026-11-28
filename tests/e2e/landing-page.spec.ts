@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 test("landing page displays the existing headline", async ({ page }, testInfo) => {
+  const externalFontRequests: string[] = [];
+  page.on("request", (request) => {
+    if (["fonts.googleapis.com", "fonts.gstatic.com"].includes(new URL(request.url()).hostname)) {
+      externalFontRequests.push("external-font");
+    }
+  });
+  await page.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
   const response = await page.goto("/");
   expect(response?.ok()).toBe(true);
   await page.screenshot({
@@ -11,6 +18,11 @@ test("landing page displays the existing headline", async ({ page }, testInfo) =
   await expect(
     page.getByRole("heading", { name: "Everyone's a suspect." }),
   ).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  expect(externalFontRequests).toEqual([]);
+  const license = await page.request.get("/licenses/geist-OFL.txt");
+  expect(license.ok()).toBe(true);
+  expect(await license.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
 });
 
 test("landing page exposes branded metadata and favicon", async ({ page }) => {

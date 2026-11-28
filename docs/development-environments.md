@@ -58,49 +58,27 @@ and never print or share local status output, credentials or email messages.
 The [CI workflow](../.github/workflows/ci.yml) and [package scripts](../package.json)
 are authoritative for the individual checks.
 
-```bash
-(
-  set -e
-  set +x
-  npx supabase start >/dev/null 2>&1
-  trap 'npx supabase stop --project-id one-killer-party --no-backup >/dev/null 2>&1' EXIT
-  npx supabase db reset --no-seed
-  mapfile -t keys < <(node <<'NODE'
-const { execFileSync } = require("node:child_process");
-try {
-  const s = JSON.parse(execFileSync("npx", ["supabase", "status", "-o", "json"], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-  }));
-  if (s.API_URL !== "http://127.0.0.1:54321" ||
-      !/^postgres(?:ql)?:\/\/[^@]+@127\.0\.0\.1:54322\/postgres$/.test(s.DB_URL) ||
-      ![s.ANON_KEY, s.SERVICE_ROLE_KEY].every(v => typeof v === "string" && /^[A-Za-z0-9._-]+$/.test(v))) {
-    throw new Error();
-  }
-  console.log(s.ANON_KEY);
-  console.log(s.SERVICE_ROLE_KEY);
-} catch {
-  console.error("Disposable local Supabase status unavailable or unexpected");
-  process.exitCode = 1;
-}
-NODE
-  )
-  test "${#keys[@]}" -eq 2
-  export APP_URL=http://127.0.0.1:3000 NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
-  export NEXT_PUBLIC_SUPABASE_ANON_KEY="${keys[0]}" SUPABASE_SERVICE_ROLE_KEY="${keys[1]}"
-  export PLAYWRIGHT_LOCAL_SUPABASE=1 NEXT_PUBLIC_TURNSTILE_SITEKEY=1x00000000000000000000AA
-  npm run build
-  for run in 1 2 3; do
-    echo "Full browser integration run $run"
-    npm run test:e2e -- --project=integration-desktop --project=integration-mobile
-  done
-)
+```sh
+npm run local:supabase -- database
+npm run local:supabase -- browser --runs=3
 ```
+
+[`scripts/local-supabase.mjs`](../scripts/local-supabase.mjs) owns local-only
+target verification, reset, credential configuration, validation and cleanup.
+The CI composite action and Copilot setup reuse it. It suppresses raw setup
+output, never writes credentials to repository files, and stops its stack
+on success or failure. Use `--reuse` only with an exclusively owned stack
+already prepared by `npm run local:supabase -- prepare`; that mode leaves
+cleanup to the caller (`npm run local:supabase -- stop`). CI's
+`environment` mode masks credentials before writing to `GITHUB_ENV`.
+Copilot setup caches images and verifies prerequisites, then removes the
+setup stack; it does not authorize Production or leave credentials behind.
 
 The first run follows a clean reset; subsequent runs reuse the same stack.
 Each test clears local lobby rate buckets and restarts local Auth before its
 scenario, not during concurrent admissions. No test retry is enabled. To
 investigate a specific scenario, replace the loop command with, for example,
-`npm run test:e2e -- --project=integration-desktop --project=integration-mobile -g "My Character"`;
+`npm run local:supabase -- browser --runs=3 -- -g "My Character"`;
 that focused run is not evidence of a full-suite pass. Record each full run,
 its commit and any failures; three successes on a prior commit do not validate
 a changed candidate.
@@ -114,6 +92,11 @@ migration and RLS tests** job covers database/security and package/active
 integration; **Local Supabase host integration (desktop and mobile)** covers
 browser integration. Their existing check names are intentionally unchanged.
 Do not upload Playwright error contexts or other unallowlisted artifacts.
+For independent current-head repeatability, manually dispatch CI on the
+candidate branch with `integration_runs=3`. Ordinary PR runs still use one
+full suite; three runs are evidence gathering, not a permanent unrelated-PR
+requirement. Do not promote the draft until the current commit passes all
+required checks and three consecutive full suites.
 
 ## Copilot and previews
 

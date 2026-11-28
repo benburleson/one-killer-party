@@ -123,7 +123,7 @@ async function main() {
       return new Uint8Array(await data.arrayBuffer());
     },
     async register(ref, path, rulesId, metadata) {
-      const { data, error } = await client.rpc("publish_mystery_version", {
+      const { data, error, status } = await client.rpc("publish_mystery_version", {
         p_mystery_id: ref.mysteryId,
         p_version: ref.version,
         p_schema_version: ref.schemaVersion,
@@ -135,6 +135,8 @@ async function main() {
         p_approval_reference: metadata.approvalReference,
       });
       if (error || (data !== "published" && data !== "already_published")) {
+        const allowed = new Set(["22023", "23505", "23514", "42501", "PGRST202", "PGRST301", "PGRST302"]);
+        console.error(`Local publication registration: status=${Number.isInteger(status) ? status : "unavailable"}; code=${allowed.has(error?.code) ? error.code : "OTHER"}`);
         throw new Error("REGISTRATION_FAILED");
       }
       return data;

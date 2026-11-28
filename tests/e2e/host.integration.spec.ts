@@ -45,6 +45,34 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
 
     stage = "host A authentication";
     await signIn(page);
+    stage = "party creation is disabled before hydration";
+    const unhydrated = await browser.newContext({
+      baseURL: "http://127.0.0.1:3000",
+      storageState: await page.context().storageState(),
+      viewport: testInfo.project.use.viewport,
+      isMobile: testInfo.project.use.isMobile,
+      hasTouch: testInfo.project.use.hasTouch,
+    });
+    let hydrate!: () => void;
+    const hydration = new Promise<void>(resolve => { hydrate = resolve; });
+    try {
+      const staticPage = await unhydrated.newPage();
+      await staticPage.route("**/_next/static/**/*.js", async route => {
+        await hydration;
+        await route.continue().catch(() => {});
+      });
+      await staticPage.goto("/host", { waitUntil: "commit" });
+      await expect(staticPage.getByRole("button", { name: "Create a Blackwood Affair party" })).toBeDisabled();
+      await expect(staticPage.locator('input[name="partyId"]')).toHaveValue("");
+      hydrate();
+      await expect(staticPage.getByRole("button", { name: "Create a Blackwood Affair party" })).toBeEnabled();
+      await expect(staticPage.locator('input[name="partyId"]')).toHaveValue(/^[0-9a-f-]{36}$/);
+    } finally {
+      hydrate();
+      await unhydrated.close();
+    }
+    stage = "party creation has a stable ID before enabling submission";
+    await expect(page.locator('input[name="partyId"]')).toHaveValue(/^[0-9a-f-]{36}$/);
     stage = "party creation";
     await page.getByRole("button", { name: "Create a Blackwood Affair party" }).click();
     // The creation response may contain the one-time invite; never screenshot it.

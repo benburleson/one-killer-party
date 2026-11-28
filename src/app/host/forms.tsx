@@ -65,15 +65,16 @@ function InviteResult({ state, initialLobby = false }: { state: FormState; initi
 
 function CreateForm() {
   const [state, action, pending] = useActionState(createParty, {});
-  const id = useRef<HTMLInputElement>(null);
   const commandId = useRef("");
+  const [partyId, setPartyId] = useState("");
+  useEffect(() => {
+    if (!commandId.current) commandId.current = crypto.randomUUID();
+    setPartyId(commandId.current);
+  }, []);
   return (
-    <form action={action} className="space-y-4" onSubmit={() => {
-      if (!commandId.current) commandId.current = crypto.randomUUID();
-      if (id.current) id.current.value = commandId.current;
-    }}>
-      <input ref={id} type="hidden" name="partyId" defaultValue="" />
-      {!state.result && <button className={button} disabled={pending}>Create a Blackwood Affair party</button>}
+    <form action={action} className="space-y-4">
+      <input type="hidden" name="partyId" value={partyId} />
+      {!state.result && <button className={button} disabled={pending || !partyId}>Create a Blackwood Affair party</button>}
       {state.message && <p role="status">{state.message}</p>}
       <InviteResult state={state} initialLobby />
     </form>

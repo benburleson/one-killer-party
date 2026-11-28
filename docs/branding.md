@@ -41,10 +41,13 @@ large-format social graphic; use the approved motif if a preview is added.
 
 ## Typography
 
-The app loads Geist and Geist Mono through `next/font/google` and exposes them
+The app loads locally bundled Geist and Geist Mono from the pinned `geist`
+package and exposes them
 as Tailwind sans and mono font variables. The current body CSS explicitly
 uses Arial, Helvetica, sans-serif. These reflect the implementation, not a
-newly approved typography system.
+newly approved typography system. Builds do not fetch Google Fonts. Vercel and
+basement.studio's SIL Open Font License and copyright notice are distributed
+at [`public/licenses/geist-OFL.txt`](../public/licenses/geist-OFL.txt).
 
 ## Metadata and copy
 

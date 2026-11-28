@@ -5,9 +5,9 @@ name: Copilot Setup Steps
 on:
   workflow_dispatch:
   push:
-    paths: [.github/workflows/copilot-setup-steps.yml]
+    paths: [.github/workflows/copilot-setup-steps.yml, .github/actions/start-local-supabase/**, scripts/local-supabase.mjs]
   pull_request:
-    paths: [.github/workflows/copilot-setup-steps.yml]
+    paths: [.github/workflows/copilot-setup-steps.yml, .github/actions/start-local-supabase/**, scripts/local-supabase.mjs]
 
 jobs:
   copilot-setup-steps:
@@ -27,3 +27,8 @@ jobs:
         run: npm ci
       - name: Install Playwright Chromium and system dependencies
         run: npx playwright install --with-deps chromium
+      - name: Verify disposable Supabase prerequisites and cache images
+        uses: ./.github/actions/start-local-supabase
+      - name: Remove disposable setup stack
+        if: always()
+        run: npm run local:supabase -- stop
