@@ -48,7 +48,7 @@ Actual routing, component naming and whether host/guest share the same session s
 6. Guests join and appear as separate participants. Host can see display names and connection/ready state (if implemented).
 7. Host assigns exactly one **unique** public character identity to each guest. The assignment interface may list all eight roles and their spoiler-safe public profiles.
 8. The app checks readiness: eight distinct roles assigned to eight eligible participants, including the host if they are playing.
-9. Host opens a spoiler-free host guide, reads the Act I welcome script and starts the game.
+9. Host confirms irreversible start once the assigned roster and verified published package are ready. After commit the host reads the released public Act I welcome aloud; players may reference it digitally.
 
 **Acceptance:** Host can create a party and invite by link/code; no host-only API request can retrieve the murderer, solution or other characters' private dossiers; conflicting role assignments are rejected server-side; lobby state stays synchronized across devices.
 
@@ -70,7 +70,7 @@ Actual routing, component naming and whether host/guest share the same session s
 - **Pause:** Stop countdown/advisory prompts; current clues remain available. No retroactive concealment.
 - **Extend:** Increase suggested schedule without altering canonical progression.
 - **Resend/refresh:** The UI may re-alert participants to already-authorized information; it must never duplicate the underlying logical release.
-- **Late guest / dropped connection:** Guest should rejoin the same identity without a new character assignment. Handling of **new** late participants after start is OPEN.
+- **Late guest / dropped connection:** Guest should rejoin the same identity without a new character assignment. New participants are denied after start (D-043).
 - **Missing vote:** Host needs a safe way to see count of submitted accusations **without** seeing suspect choices before lock/reveal. Whether force-lock is permitted is OPEN.
 - **Host loses device:** Recovery requires reauthentication; knowing the invite code alone cannot confer host controls. Recovery UX is OPEN.
 
@@ -121,13 +121,13 @@ Actual routing, component naming and whether host/guest share the same session s
 | Scenario | Required behavior / proposal | Status |
 |---|---|---|
 | Invalid/expired join code | Show nonrevealing error, allow retry | Baseline proposal |
-| Two guests choose same display name | Preserve distinct auth identities; display-name uniqueness policy OPEN | Partly defined |
+| Two guests choose same display name | Preserve distinct auth identities; duplicate display names allowed (D-025) | Partly defined |
 | Eight roles assigned, but fewer than eight distinct participants | Block first complete playtest start, rather than invent filler roles | Baseline proposal |
 | Two hosts attempt same action | Server authorization plus atomic version check; one transition only | Required engineering invariant |
 | Host assigns occupied role | Conflict; client refreshes authoritative roster | Required engineering invariant |
-| Lost guest session | Do not reveal private role via public code; host-assisted recovery mechanism OPEN | Security requirement + open UX |
-| Guest joins after start | Policy OPEN (deny, spectate or controlled late entry) | OPEN |
-| Guest leaves game | Existing role persists; rejoin supported; replacement policy OPEN | Partly defined |
+| Lost guest session | Do not reveal private role via public code; host-assisted recovery preserves participant and role | Security requirement + open UX |
+| Guest joins after start | Deny new admission after start | Confirmed D-043 |
+| Guest leaves game | Existing role persists; recover existing participant; no replacement | Confirmed D-043 |
 | Realtime temporarily unavailable | Refresh/fetch phase and authorized content; never depend on delivery ordering for secrecy | Required engineering invariant |
 | Host pauses while clue visible | Content stays visible; pacing paused | Baseline proposal |
 | Accusation incomplete | Reject, show field-level feedback; no partial submission accepted | Baseline proposal |
@@ -167,3 +167,7 @@ Use short plain-language actions: **Create a party**, **Join a party**, **Your c
 ## Approved M2.2 lobby flow (D-030–D-035)
 
 The host creates a party using the active published version, or a legacy lobby if no version is active. Existing parties never change pins. Once assigned in a published lobby, a participant can deliberately open **My Character** from the lobby to read their private starting biography, relationships and preparation prompts. Unassigned participants wait; legacy participants see public information and a neutral unavailable explanation. A playing host uses the same participant view; host controls remain public-only. Reassignment or clearing requires the existing confirmation with a warning that previously read secrets cannot be recalled. Removal, reassignment and recovery invalidate subsequent access; the UI clears stale private content on reconciliation. No read receipts, explicit dossier release step or game start in M2.2. See the [approved architecture](../architecture/mystery-content-architecture.md) for authorization and delivery rules.
+
+## M3 gameplay flow (approved product behavior; not yet implemented)
+
+Host readiness is roster-based, with no player acknowledgment or online-presence requirement. After explicit start confirmation and commit, all players see the same generic act notice; host reads public narration aloud and members can reference it. My Character remains available, My Objectives shows the current act, and Clues & Information accumulates authorized releases. A playing host has the same private scope as any player. Host controls remain operational and spoiler-free. Recovery after start rebinds the existing participant, never replaces a role. Optional PWA installation and notification permission are encouraged during lobby; declined or unavailable push never blocks play. Multiple parties are independently scoped; optional custom names help selection. Offline private sections are unavailable until fresh reconciliation, public last-known state is marked stale. See [engine architecture](../architecture/game-engine.md) and [Web Push](../architecture/web-push.md).
