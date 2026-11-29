@@ -1,6 +1,6 @@
 # Game engine and Act I architecture
 
-Status: M3.1 design contract; M3.2 implements a service-only start foundation, not deployed gameplay. Product decisions D-036–D-046 are confirmed. Implement only LOBBY → ACT_1 in M3. See [gameplay](../product/gameplay-specification.md), [decisions](../product/decisions-and-open-questions.md), [content architecture](mystery-content-architecture.md), [notification architecture](web-push.md).
+Status: M3.1 design contract; M3.2 implements a service-only start foundation and M3.3 implements phase-aware content reads in the repository. No deployment is implied. Product decisions D-036–D-046 are confirmed. Implement only LOBBY → ACT_1 in M3. See [gameplay](../product/gameplay-specification.md), [decisions](../product/decisions-and-open-questions.md), [content architecture](mystery-content-architecture.md), [notification architecture](web-push.md).
 
 ## Review of existing boundaries
 
@@ -62,22 +62,41 @@ Never repin, fall back to the active pointer, or reverse a committed phase to
 handle an outage.
 
 The existing `get_guest_membership` and `get_lobby_party_pin` reads remain
-LOBBY-only; `host/core.ts`, `lobby/core.ts`, `lobby/service.ts`,
-`mystery-content/dossier-core.ts`, and the host/join pages and sync handlers
-also assume LOBBY. Some underlying host and dossier snapshot RPCs return
-other statuses, but their callers reject them. M3.3 must provide phase-aware
-public and own-content projections, M3.4 must adapt host reads and recovery,
-and M3.5 must complete player views and synchronization before a start surface
-is enabled. The old UI cannot handle started parties.
+LOBBY-only; `host/core.ts`, `lobby/core.ts`, `lobby/service.ts`, and the
+host/join pages and sync handlers also assume LOBBY. M3.3's phase-aware content
+and dossier reads do not make those other paths phase-compatible. M3.4 must
+adapt host reads and recovery, and M3.5 must complete player reads, views and
+synchronization before a start surface is enabled. The old UI cannot handle
+started parties.
 
-Review the migration and its tests and back up the database and private
-Storage before any separately authorized owner-operated deployment. Keep
-Production start disabled; neither this migration nor a passing test authorizes
+Review migrations and their tests and back up the database and private
+Storage before any separately authorized owner-operated deployment. Apply
+approved additive migrations in dependency order: active mystery lobbies
+(`20261126000000`), dossier snapshot (`20261127000000`), then game start
+(`20261129000000`), followed by the M3.3 gameplay snapshot migration
+(`20261129010000`) before an app that depends on it. Check the target's actual
+migration history first; do not rewrite applied migrations or infer deployment. Keep
+Production start disabled; neither these migrations nor a passing test authorizes
 activation, publication, or a Production start. Retain the schema and pinned
 objects during app rollback, and do not roll back to an incompatible app after
 any start. No agent-operated Production migration or deployment is permitted.
 
 ## Read authorization and projection
+
+**M3.3 repository implementation:** server authorization and projection use
+[`gameplay-core.ts`](../../src/lib/mystery-content/gameplay-core.ts) and
+[`gameplay-projection.ts`](../../src/lib/mystery-content/gameplay-projection.ts),
+with [`/api/lobby/[partyId]/public-content`](../../src/app/api/lobby/%5BpartyId%5D/public-content/route.ts)
+and [`/api/lobby/[partyId]/own-content`](../../src/app/api/lobby/%5BpartyId%5D/own-content/route.ts)
+routes. The
+[`dossier-core.ts`](../../src/lib/mystery-content/dossier-core.ts) and
+[`dossier` route](../../src/app/api/lobby/%5BpartyId%5D/dossier/route.ts)
+use the same authorization for `LOBBY` and `ACT_1`. These repository changes
+do not establish deployment. Public reads require an owning host or member;
+own reads require an assigned participant. The new gameplay routes return 404
+for unauthorized reads and 503 for unavailable reads. The existing dossier
+route deliberately returns a generic 404 for both. All three return 403 for
+origin failures and private/no-store responses.
 
 Use a coherent service-only read snapshot of party, phase, revision, exact pin, host authority and optional caller's participant/assignment, with explicit host vs player permissions. Can extend existing RPC contract or introduce versioned successor for compatibility; no browser table access. Verify session/principal before load and again after load, and compare fresh snapshot including phase/version, pin, participant/assignment and authority before returning; fail closed on changed context. Host role requires verified host identity and actual ownership. A playing host has both scopes independently; guest cannot enumerate other memberships except own party list. Unknown or unsupported phase fails closed; use explicit phase ranking table (never lexical string comparison).
 
@@ -94,7 +113,7 @@ Use a coherent service-only read snapshot of party, phase, revision, exact pin, 
 
 Construct distinct allowlisted DTOs; never serialize package or spread item fields. Public event: id, releasePhase, order, script. Item: id, releasePhase, kind, text; omit essential/provenance (editorial metadata may reveal truth), audience IDs unless needed and reviewed. Objective: id, description, optional target public label; only own current act. Starting dossier uses existing public identity/biography/relationships/prompts shape. Briefing: guiltNotice, motive, method, timeline, coverStory only in owner's own eligible private character projection; no culprit ID or marker elsewhere. No motive/method answer lists or supporting solution IDs in M3. Public narration and public evidence preserve authored literal text and distinguish evidence vs rumor/knowledge. Render plain text; no authored HTML. No mandatory completion/read receipts. No host aggregate private counts, no special notifications.
 
-Keep existing dossier endpoint compatible for LOBBY and extend for ACT_1 continuity; use separate same-origin authenticated on-demand gameplay projection for public and own released content (exact route/type names are implementation details). No caller-selected character/principal/phase; only party identifier. Public content can be shown automatically after verified phase, private content only on deliberate open or revalidation of an already-open section. Every response including errors is private/no-store, dynamic, no prefetch or RSC serialization of private text. Distinguish unauthorized vs temporary unavailable without leaking other party existence. No URL secrets, browser persistence or logs. Already viewed secrets cannot be recalled; fresh checks narrow but cannot eliminate concurrent revocation race after final read.
+The dossier endpoint supports LOBBY and ACT_1 continuity; separate same-origin authenticated on-demand public and own-content routes return released gameplay projections. No caller-selected character/principal/phase; only party identifier. Public content can be shown automatically after verified phase, private content only on deliberate open or revalidation of an already-open section. Every response including errors is private/no-store, dynamic, no prefetch or RSC serialization of private text. The gameplay routes distinguish unauthorized from temporary unavailable without leaking other party existence; the dossier route keeps its generic denial. No URL secrets, browser persistence or logs. Already viewed secrets cannot be recalled; fresh checks narrow but cannot eliminate concurrent revocation race after final read.
 
 ## UI and synchronization
 
@@ -107,7 +126,7 @@ Private views use generation guard scoped to session, party, participant, charac
 | Slice | Deliverable / acceptance |
 |---|---|
 | M3.2 | Additive phase/event migration and service-only start command, atomic races, RLS, pin and legacy tests. No user-accessible start action yet. Active read compatibility and recovery contracts must land before enabling start. |
-| M3.3 | Phase-aware public/own projections and service tests with unique synthetic sentinels; adapt current dossier read and coherent snapshot contracts; no premature release. |
+| M3.3 | Repository implementation: phase-aware public/own projections, dossier read and coherent snapshot; synthetic-sentinel service tests. No premature release or deployment implied. |
 | M3.4 | Host readiness, confirmation and canonical reconciliation; phase-aware host views and recovery operations. Keep start action disabled/unreachable in deployed app until M3.5 complete. |
 | M3.5 | Player Act I UI, recovery and lifecycle synchronization, public narration, generic notice; synthetic end-to-end start. Enable start surface only when entire slice is safe; owner-controlled deployment gate, Production active pointer stays unset. |
 | M3.6 | Optional party name (nullable, bounded plain text, owner set/edit; exact limit proposed 80 chars), multiple party selection and scoped deep links. Do not require names or single active game. |

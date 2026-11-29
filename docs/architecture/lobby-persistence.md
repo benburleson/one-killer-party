@@ -110,8 +110,11 @@ to that credential permits impersonation and must be restricted accordingly.
   catalog labels; service-role RPCs remain inaccessible to browser roles.
   Role assignment is `LOBBY`-only. The separate on-demand dossier boundary
   is participant-only; these host and guest lobby projections do not contain
-  dossiers. The application cannot render a started party; clue release and
-  solution delivery are not implemented.
+  dossiers. Repository content reads support authorized public and own ACT_1
+  content, including clues; see the [game engine](game-engine.md#read-authorization-and-projection).
+  The UI remains LOBBY-only and cannot render a started party; solution
+  delivery is not implemented. These repository reads do not imply deployment
+  or authorize Production start.
 
 **Private content boundary.** Published parties retain their complete immutable
 pin; public projections use that pin rather than the active version. A separate

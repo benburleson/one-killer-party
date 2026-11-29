@@ -1,17 +1,21 @@
 # Versioned mystery content and spoiler-safe projections
 
-**Accepted architecture (D-026–D-028).** The private immutable package and registry, MFA-guarded Production publisher and synthetic rehearsal are implemented. The application still supports **LOBBY only**; assigned participants in published lobbies can open their own dossier, while game progression remains future work. This document is a design contract, **not** permission to publish real story content or expose a full package to players. Read [Production operations](../production-operations.md) for live configuration and maintenance, and the [package contract](mystery-content-package.md) for actual implementation details.
+**Accepted architecture (D-026–D-028).** The private immutable package and registry, MFA-guarded Production publisher and synthetic rehearsal are implemented. The UI remains **LOBBY only**; repository content reads also support `ACT_1`, but user-accessible start and active-game UI remain future work. This document is a design contract, **not** permission to publish real story content or expose a full package to players. Read [Production operations](../production-operations.md) for live configuration and maintenance, and the [package contract](mystery-content-package.md) for actual implementation details.
 
 ## Context and trust boundaries
 
-The current app is `LOBBY` only. The server-only
+The current UI is `LOBBY` only. The server-only
 [`public-characters.ts`](../../src/lib/lobby/public-characters.ts) contains
 eight public identities, not private packages. Legacy parties pin
 `blackwood-affair` / `first-playtest-placeholder-v1`; assignment migrations
 register those public IDs. New published parties use their immutable package
 pin. [Lobby persistence](lobby-persistence.md) describes service-role RPCs,
-authenticated polling, removal and recovery. The dossier request boundary is
-implemented without a UI; no release engine or reveal exists today. Production
+authenticated polling, removal and recovery. The dossier and M3.3 public and
+own-content request boundaries support LOBBY and ACT_1 in the repository;
+the My Character view remains LOBBY-only and reveal is not implemented. The
+M3.3 public and
+own-content paths and remaining M3.4/M3.5 work are tracked in the
+[game engine](game-engine.md#read-authorization-and-projection). Production
 status is recorded in
 [production operations](../production-operations.md).
 
@@ -70,8 +74,9 @@ Do not duplicate executable type definitions, validation constraints or encoding
 
 ## Server read and authorization contract
 
-The following are proposed server functions; future routes may wrap them, but
-must return only the named projection. Each request verifies a current
+The following describes the server read contract; the implemented M3.3 routes
+are described in the [game engine](game-engine.md#read-authorization-and-projection),
+while later-phase and reveal functions remain proposals. Each request verifies a current
 authenticated identity with the provider and freshly reads authoritative party,
 membership/assignment, pinned version/digest and phase/release state. Host
 ownership is checked independently. Never accept identity, character, phase or
@@ -171,7 +176,7 @@ serialization/import boundaries.
 
 ## M2.2 — Approved private dossier delivery (2026-11-26)
 
-**Implementation in progress; not ready for activation or deployment.** D-030–D-035 in the [decision register](../product/decisions-and-open-questions.md) govern this slice. M2.2 remains LOBBY-only.
+**The dossier read supports LOBBY and ACT_1 in the repository; the UI remains LOBBY-only.** This does not establish Production deployment or activation. D-030–D-035 in the [decision register](../product/decisions-and-open-questions.md) govern this slice. See [Production operations](../production-operations.md) for live evidence.
 
 ### Published party creation
 
@@ -185,9 +190,9 @@ Adapt all placeholder-specific reads, assignment restrictions and capacity check
 
 ### Dossier delivery
 
-Reuse the trusted loader and separate server-only allowlisted response types. Verify the current Auth principal and obtain a party-scoped membership/assignment/phase/pin snapshot from a service-only read. Require an enrolled assigned participant in LOBBY with a published pin. After asynchronous package verification, repeat authorization and compare the relevant snapshot (including party version to detect intervening changes); deny or retry safely on mismatch. No character ID supplied by the caller selects private content. A playing host uses this same participant path. Host operations never contain private dossiers.
+Reuse the trusted loader and separate server-only allowlisted response types. Verify the current Auth principal and obtain a party-scoped membership/assignment/phase/pin snapshot from a service-only read. Require an enrolled assigned participant in LOBBY or ACT_1 with a published pin. After asynchronous package verification, repeat authorization and compare the relevant snapshot (including party version to detect intervening changes); deny or retry safely on mismatch. No character ID supplied by the caller selects private content. A playing host uses this same participant path. Host operations never contain private dossiers.
 
-Construct only the assigned public identity, starting biography, relationship perspectives with public labels and interpersonal prompts; never spread the full definition or branch on murderer identity. No act items, objectives, briefing, solution, private object locator or registry metadata in browser responses. Fetch on deliberate My Character open, not in lobby polling or prefetch. No persistent package cache in this slice; all personalized delivery is private/no-store and dynamic. Reuse existing polling for invalidation, discard late responses, clear private view on authorization/assignment changes and revalidate on foreground/reconnect/back navigation. Do not retain offline dossier access. Reassignment and removal remain permitted with a warning that previously read secrets cannot be recalled. Recovery rebinds the same participant and assignment; old principal loses subsequent reads even with a valid JWT. No read receipts or additional readiness state.
+Construct only the assigned public identity, starting biography, relationship perspectives with public labels and interpersonal prompts; never spread the full definition or branch on murderer identity. The dossier response contains no act items, objectives, briefing, solution, private object locator or registry metadata. Fetch on deliberate My Character open, not in lobby polling or prefetch. No persistent package cache in this slice; all personalized delivery is private/no-store and dynamic. Reuse existing polling for invalidation, discard late responses, clear private view on authorization/assignment changes and revalidate on foreground/reconnect/back navigation. Do not retain offline dossier access. Reassignment and removal remain permitted with a warning that previously read secrets cannot be recalled. Recovery rebinds the same participant and assignment; old principal loses subsequent reads even with a valid JWT. No read receipts or additional readiness state.
 
 Visible, online lobby synchronization polls every five seconds; consecutive failures back off to ten, twenty, then at most thirty seconds. The client hides and invalidates the open dossier when it observes a failed sync, offline/hidden state, or a page lifecycle transition, then requires a successful fresh snapshot before a new authorized read. A state change just after a successful poll can therefore remain undetected until the next poll; outages and suspended tabs can extend that interval. Browser lifecycle and bfcache behavior vary, and no client mechanism can revoke secrets already delivered or viewed.
 
@@ -206,10 +211,11 @@ the same error with `403`. Explicitly unsupported methods return `405`, and
 The shared [My Character view](../../src/app/my-character.tsx) keeps the
 projection in transient view state and uses
 [lobby synchronization](../../src/app/lobby-sync.tsx) to reconcile access.
-The service-only snapshot RPC joins membership and party state in one database
-statement because the existing membership and pin reads are separate snapshots.
-Its migration must be applied through the normal owner-controlled deployment
-gate; this change does not authorize a Production migration or publication.
+The service-only gameplay snapshot RPC combines party and optional membership
+state in one statement because the existing membership and pin reads are
+separate snapshots. Its [additive migration](../../supabase/migrations/20261129010000_gameplay_authorization_snapshot.sql)
+requires the normal owner-controlled deployment gate; this change does not
+authorize a Production migration or publication.
 
 ### Delivery sequence and acceptance
 
@@ -218,7 +224,7 @@ gate; this change does not authorize a Production migration or publication.
 3. Player/playing-host UI and lifecycle reconciliation.
 4. Production-build browser isolation, serialization, cache and end-to-end milestone validation.
 
-Each slice includes its own security tests and independent CI; the last slice supplements rather than substitutes for those tests. Use distinct synthetic sentinels for each dossier and every unreleased content class. Assert both authorized content presence and unauthorized absence, including murderer in LOBBY. No game start or later phase implementation. Engineering completion uses synthetic content and disposable local/CI services; real Blackwood editorial completion, publication and activation are separate owner-approved work. Maintain real authored packages in a separate private GitHub repository, never a public build dependency. Existing public spoiler history remains O-033. No Production migration, activation or publication is authorized by this decision.
+Each slice includes its own security tests and independent CI; the last slice supplements rather than substitutes for those tests. Use distinct synthetic sentinels for each dossier and every unreleased content class. Assert both authorized content presence and unauthorized absence, including murderer in LOBBY. The later M3.2 service-only start foundation and M3.3 reads do not enable user-accessible start. Engineering completion uses synthetic content and disposable local/CI services; real Blackwood editorial completion, publication and activation are separate owner-approved work. Maintain real authored packages in a separate private GitHub repository, never a public build dependency. Existing public spoiler history remains O-033. No Production migration, activation or publication is authorized by this decision.
 
 ## Editorial gates and implementation roadmap
 
@@ -230,22 +236,18 @@ objectives/relationships. Motive/method choices and related gameplay questions
 remain open. No new clues, answer options, objectives or story text are specified
 by this ADR. Owner decisions D-026–D-028 settle private future content, preserved versions and ACT_1 murderer timing; they **do not authorize private content publication, migration, or production setup**. Narrative/editorial signoff for O-009–O-016 remains separate.
 
-1. **Package boundary and private persistence:** *Split into M2.1a and M2.1b.
-   M2.1a's schema, validation, canonical encoding and digest remain a pure
-   module with synthetic fixtures; M2.1b adds local-only private storage,
-   immutable registry, operator publisher and exact-reference server loader.
-   See the [package contract](mystery-content-package.md). No projections,
-   party digest pin, game start, Production credential issuance, publication
-   or rehearsal are implemented or authorized.*
-   Local pgTAP and Storage integration verify browser denial, immutable
-   registration and objects, safe retry/orphans, exact-version loading, and
-   placeholder compatibility. M2.2 remains responsible for fresh party/member/
-   assignment authorization and allowlisted own-dossier projections. It must
-   not expose full packages through host operations, logs, bundles or responses.
-2. **Own pre-start dossier (M2.2):** Follow the approved M2.2 sequence above. Real editorial approval is a separate publication gate, not an engineering dependency.
-3. **Start and Act I:** After readiness and Act I content approval, extend
-   `LOBBY`-only schema with reviewed phase/release state and atomic idempotent
-   host transition. Proposed minimum readiness: eight distinct current enrolled
+1. **Package boundary and private persistence:** Schema, private storage,
+   immutable registry, operator publisher and exact-reference loader are
+   implemented; see the [package contract](mystery-content-package.md) and
+   [Production operations](../production-operations.md) for their respective
+   repository and live evidence.
+2. **Own dossier (M2.2/M3.3):** The participant-authorized dossier read supports
+   LOBBY and ACT_1; the view remains LOBBY-only. Real editorial approval remains
+   a separate publication gate.
+3. **Start and Act I:** M3.2 implements a service-only atomic start foundation;
+   M3.3 projections are implemented and M3.4/M3.5 host and player compatibility
+   work remains. See the [delivery gates](game-engine.md#delivery-gates-and-implementation-slices).
+   Minimum readiness: eight distinct current enrolled
    participants each assigned a different one of the eight roles, including the
    host only if enrolled; any additional readiness conditions need owner review.
    Acceptance: that minimum, no pre-start murderer guilt leakage, a committed ACT_1 briefing available only to the murderer, concurrent/replayed
@@ -269,4 +271,4 @@ migration, private publication or manual deployment is authorized by this ADR.
 
 ## Next gameplay architecture
 
-M2.2 describes the implemented lobby boundary. The proposed [game engine and Act I release contract](game-engine.md) extends it to committed gameplay phases while preserving immutable pins and role-only reads. See [Web Push](web-push.md) for optional change notices; no notification grants content access.
+M2.2 describes the lobby boundary. The [game engine and Act I release contract](game-engine.md) covers the repository's phase-aware reads and remaining gameplay work while preserving immutable pins and role-only reads. See [Web Push](web-push.md) for optional change notices; no notification grants content access.
