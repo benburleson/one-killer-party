@@ -36,3 +36,10 @@ test("client components import no server or Node-only library modules", () => {
   const inviteCode = sources.find(({ name }) => name === "lib/lobby/invite-code.ts").text;
   assert.doesNotMatch(inviteCode, /^import /m, "the client-safe invite parser must stay dependency-free");
 });
+
+test("the privileged start adapter is not reachable from an app route or action", () => {
+  const adapter = sources.find(({ name }) => name === "lib/game/start.ts");
+  assert.ok(adapter && serverOnly(adapter.text));
+  assert.deepEqual(named(/\bstartPartyActOne\b/), ["lib/game/start.ts"]);
+  assert.deepEqual(named(/["']start_party_act_1["']/), ["lib/game/start.ts"]);
+});

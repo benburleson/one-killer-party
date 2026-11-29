@@ -36,9 +36,18 @@ SELECT ok((SELECT relrowsecurity AND relforcerowsecurity FROM pg_catalog.pg_clas
   'phase event table has forced RLS');
 SELECT ok(has_function_privilege('service_role', 'public.start_party_act_1(uuid,uuid,integer,text,text,integer,text,text[])', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.start_party_act_1(uuid,uuid,integer,text,text,integer,text,text[])', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.start_party_act_1(uuid,uuid,integer,text,text,integer,text,text[])', 'EXECUTE')
+  AND NOT has_function_privilege('mystery_operator', 'public.start_party_act_1(uuid,uuid,integer,text,text,integer,text,text[])', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.get_game_start_snapshot(uuid,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('mystery_operator', 'public.get_game_start_snapshot(uuid,uuid)', 'EXECUTE'),
   'only service can invoke game commands');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","role":"service_role"}', true);
+SELECT throws_ok($$SELECT * FROM public.start_party_act_1(
+  '00000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001',
+  0, 'synthetic-start', 'v1', 1, repeat('a',64), ARRAY['role-1','role-2','role-3','role-4','role-5','role-6','role-7','role-8'])$$,
+  '42501', NULL, 'authenticated browser cannot start even with a forged service-role claim');
+RESET ROLE;
 SELECT ok((SELECT proconfig @> ARRAY['search_path=pg_catalog'] FROM pg_catalog.pg_proc
   WHERE oid = 'public.start_party_act_1(uuid,uuid,integer,text,text,integer,text,text[])'::regprocedure),
   'start RPC has pinned search path');
