@@ -62,19 +62,21 @@ Never repin, fall back to the active pointer, or reverse a committed phase to
 handle an outage.
 
 The existing `get_guest_membership` and `get_lobby_party_pin` reads remain
-LOBBY-only; `host/core.ts`, `lobby/core.ts`, `lobby/service.ts`, and the
-host/join pages and sync handlers also assume LOBBY. M3.3's phase-aware content
-and dossier reads do not make those other paths phase-compatible. M3.4 must
-adapt host reads and recovery, and M3.5 must complete player reads, views and
-synchronization before a start surface is enabled. The old UI cannot handle
-started parties.
+LOBBY-only. Phase-aware host reads use the service-only contracts and
+[`readHostRoster`](../../src/lib/host/read-core.ts); readiness uses
+[`checkGameReadiness`](../../src/lib/game/readiness-core.ts) and does not
+execute a command. An already-started party can be operated by its host and an
+existing guest can be recovered, but M3.5 must complete player reads, views
+and synchronization before a start surface is enabled. Previously delivered
+content cannot be globally revoked by recovery.
 
 Review migrations and their tests and back up the database and private
 Storage before any separately authorized owner-operated deployment. Apply
 approved additive migrations in dependency order: active mystery lobbies
 (`20261126000000`), dossier snapshot (`20261127000000`), then game start
 (`20261129000000`), followed by the M3.3 gameplay snapshot migration
-(`20261129010000`) before an app that depends on it. Check the target's actual
+(`20261129010000`), then host phase reads (`20261129030000`) before an app
+that depends on them. Check the target's actual
 migration history first; do not rewrite applied migrations or infer deployment. Keep
 Production start disabled; neither these migrations nor a passing test authorizes
 activation, publication, or a Production start. Retain the schema and pinned
