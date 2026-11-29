@@ -14,8 +14,8 @@ For the **accepted design boundary** between lobby state and private content, se
 The migrations in `supabase/migrations/` create:
 
 - `parties`: UUID identity, an `auth.users` host principal, immutable pinned
-  mystery ID and version, `LOBBY`-only status, nonnegative nondecreasing party
-  version, and creation/update timestamps.
+  mystery reference, `LOBBY` or `ACT_1` status, nonnegative nondecreasing party
+  version, and timestamps. Existing lobby rows have no phase-start timestamp.
 - `participants`: UUID identity, party and authenticated-principal foreign
   keys, display name, and nullable assigned public character ID. A unique
   `(party_id, principal_id)` prevents duplicate membership. A partial unique
@@ -42,6 +42,8 @@ The migrations in `supabase/migrations/` create:
   stored.
 - `participant_recovery_audit`: nonsecret initiation, redemption and removal
   events. No bearer values or invitation verifiers are recorded in the audit.
+- `party_phase_events`: private append-only transition metadata, with no
+  authored content or credentials; see the [game engine](game-engine.md).
 
 No table stores solution material, private dossiers, a culprit marker, or
 invitation plaintext. The host is not a participant unless a separate
@@ -53,7 +55,7 @@ only for `blackwood-affair`.
 
 ## Browser access and server boundary
 
-RLS is enabled on all eight tables. No policies exist, and `anon` and
+RLS is enabled on the lobby and phase-event tables. No policies exist, and `anon` and
 `authenticated` hold no privilege on any `public` table or sequence; default
 privileges keep later tables and sequences the same way.
 `supabase/tests/security_invariants.test.sql` checks this across the whole
@@ -108,7 +110,8 @@ to that credential permits impersonation and must be restricted accordingly.
   catalog labels; service-role RPCs remain inaccessible to browser roles.
   Role assignment is `LOBBY`-only. The separate on-demand dossier boundary
   is participant-only; these host and guest lobby projections do not contain
-  dossiers. There is no game-start state, clue release or solution delivery.
+  dossiers. The application cannot render a started party; clue release and
+  solution delivery are not implemented.
 
 **Private content boundary.** Published parties retain their complete immutable
 pin; public projections use that pin rather than the active version. A separate
@@ -177,10 +180,9 @@ another, but cannot redisplay the original code. The key is retained for
 retries in the current form, not across a page reload; after a lost response
 or reload, check the host's party list before deliberately creating a separate
 party with a new UUID. Codes are reusable for multiple guests under D-024,
-not recovery tokens. Party status remains `LOBBY`-only, so the current
-transaction checks lobby admission but does not simulate a future game-start
-transition. Invitation expiry metadata is enforced when present; no automatic
-admission-close operation exists until a later lifecycle-state migration.
+not recovery tokens. Admission remains `LOBBY`-only; the service-only start
+transaction revokes the active invitation verifier. Invitation expiry metadata
+is enforced when present.
 
 ## Guest identity, rate limits and recovery
 

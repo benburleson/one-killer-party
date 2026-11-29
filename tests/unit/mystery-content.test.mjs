@@ -517,7 +517,8 @@ test("the content module is pure and only wired into trusted server code", () =>
     .filter((name) => /\.tsx?$/.test(name) && !name.startsWith("lib/mystery-content/"))
     .filter((name) => /mystery-content/.test(readFileSync(new URL(name, srcUrl), "utf8")));
   assert.deepEqual(importers.sort(), [
-    "app/api/lobby/[partyId]/dossier/route.ts", "lib/host/core.ts", "lib/host/service.ts", "lib/lobby/service.ts",
+    "app/api/lobby/[partyId]/dossier/route.ts", "lib/game/start-core.ts", "lib/game/start.ts",
+    "lib/host/core.ts", "lib/host/service.ts", "lib/lobby/service.ts",
   ]);
   for (const name of importers) {
     assert.doesNotMatch(readFileSync(new URL(name, srcUrl), "utf8"), /^"use client";$/m);
@@ -529,4 +530,7 @@ test("the content module is pure and only wired into trusted server code", () =>
   const dossier = readFileSync(new URL("dossier.ts", moduleUrl), "utf8");
   assert.match(dossier, /^import "server-only";$/m);
   assert.doesNotMatch(dossier, /console\.|signedUrl|createSignedUrl/i);
+  const start = readFileSync(new URL("lib/game/start.ts", srcUrl), "utf8");
+  assert.match(start, /^import "server-only";$/m);
+  assert.doesNotMatch(start, /console\.|signedUrl|createSignedUrl/i);
 });

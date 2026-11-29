@@ -4,8 +4,9 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { test } from "node:test";
 import { generateCode, hostService, verifier } from "../../src/lib/host/core.ts";
+import { startGame } from "../../src/lib/game/start-core.ts";
 import { publishMysteryDefinition } from "../../src/lib/mystery-content/publication.ts";
-import { loadTrustedPublicMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
+import { loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
 import { EIGHT_ROLE_PROTOTYPE_RULES } from "../../src/lib/mystery-content/validate.ts";
 import { SYNTHETIC_SENTINELS, syntheticMysteryPackage } from "../unit/fixtures/synthetic-mystery-package.mjs";
 
@@ -82,6 +83,9 @@ test("local published versions create pinned lobbies and project only public met
   const one = syntheticMysteryPackage();
   one.mysteryId = mysteryId;
   one.version = "v1";
+  one.objectives = one.characters.map(({ id }, index) => ({
+    id: `objective-${index + 1}`, characterId: id, releasePhase: "ACT_1", description: `Synthetic objective ${index + 1}`,
+  }));
   const two = JSON.parse(JSON.stringify(one).replaceAll('"role-', '"second-role-'));
   two.version = "v2";
   two.title = "Second synthetic public title";
@@ -247,6 +251,47 @@ test("local published versions create pinned lobbies and project only public met
     const membership = await runtime.rpc("get_guest_membership", { p_principal: recoveryPrincipal });
     assert.equal(membership.data[0].assigned_character_id, "role-1");
     assert.equal(membership.data[0].mystery_version, "v1");
+
+    const newMember = await runtime.rpc("join_party", {
+      p_principal: extraGuests[6], p_verifier_hash: verifier(firstCode), p_display_name: "Final guest",
+      p_rate_bucket_hash: `\\x${randomBytes(32).toString("hex")}`,
+    });
+    assert.equal(newMember.error, null);
+    assert.equal(newMember.data[0].outcome, "joined");
+    const startSnapshot = async (id, principal) => {
+      const { data, error } = await runtime.rpc("get_game_start_snapshot", { p_party_id: id, p_host: principal });
+      if (error) throw Error("snapshot unavailable");
+      return data;
+    };
+    const players = [enrolled.data[0].participant_id, ...members.slice(1), newMember.data[0].participant_id];
+    for (const [index, player] of players.entries()) {
+      const version = (await startSnapshot(party1, host))[0].party_version;
+      assert.equal(await assign(player, `role-${index + 2}`, version, false), "changed");
+    }
+    const expectedVersion = (await startSnapshot(party1, host))[0].party_version;
+    let loads = 0, calls = 0;
+    const dependencies = {
+      identity: async () => ({ principalId: host, sessionId: randomSession }),
+      snapshot: startSnapshot,
+      load: async (ref) => { loads++; return loadTrustedPublishedMystery(ref, store); },
+      start: async (args) => {
+        calls++;
+        const { data, error } = await runtime.rpc("start_party_act_1", args);
+        if (error) throw Error("command unavailable");
+        if (calls === 1) throw Error("simulated lost response");
+        return data;
+      },
+    };
+    const randomSession = randomUUID();
+    assert.deepEqual(await startGame(party1, expectedVersion, true, dependencies), { kind: "unknown" });
+    const started = (await startSnapshot(party1, host))[0];
+    assert.equal(started.status, "ACT_1");
+    assert.equal(started.party_version, expectedVersion + 1);
+    assert.deepEqual(await startGame(party1, expectedVersion, true, {
+      ...dependencies, load: async () => { throw Error("Storage unavailable"); },
+    }), { kind: "already_started", version: started.party_version, phaseStartedAt: started.phase_started_at });
+    assert.equal(loads, 1);
+    assert.equal(calls, 2);
   } finally {
     psql("UPDATE private_mystery.active_version SET mystery_id=NULL,version=NULL,schema_version=NULL,digest_sha256=NULL WHERE singleton");
   }
