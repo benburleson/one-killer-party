@@ -1,11 +1,12 @@
 import { createHmac } from "node:crypto";
 import { validPartyId } from "../host/core.ts";
+import { LOBBY, isGameplayPhase, type GameplayPhase } from "../game/phases.ts";
 import { isCanonicalId } from "./ids.ts";
 import { publishedVersionRefSchema, type PublishedVersionRef } from "./schema.ts";
 import type { TrustedPackageLoadResult } from "./trusted-loader-core.ts";
 import {
   projectGameplayOwnCharacter, projectGameplayPublic,
-  type GameplayOwnCharacterProjection, type GameplayPhase, type GameplayPublicProjection,
+  type GameplayOwnCharacterProjection, type GameplayPublicProjection,
 } from "./gameplay-projection.ts";
 
 export type GameplayIdentity = Readonly<{ principalId: string; sessionId: string; isHost: boolean }>;
@@ -54,8 +55,8 @@ function parseSnapshot(raw: unknown, partyId: string, principalId: string): Snap
   if (row.party_id !== partyId || !validPartyId(row.host_principal_id) ||
       typeof row.party_version !== "number" || !Number.isSafeInteger(row.party_version) ||
       row.party_version < 0 || row.party_version > 2147483647 || !pin.success ||
-      (row.status !== "LOBBY" && row.status !== "ACT_1") ||
-      (row.status === "LOBBY" ? row.phase_started_at !== null :
+      !isGameplayPhase(row.status) ||
+      (row.status === LOBBY ? row.phase_started_at !== null :
         typeof row.phase_started_at !== "string" || !Number.isFinite(Date.parse(row.phase_started_at)))) return null;
   if (row.participant_id === null) {
     if (row.principal_id !== null || row.assigned_character_id !== null) return null;

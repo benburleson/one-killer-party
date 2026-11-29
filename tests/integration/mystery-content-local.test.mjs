@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { sealMysteryDefinition } from "../../src/lib/mystery-content/integrity.ts";
 import { loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
 import { EIGHT_ROLE_PROTOTYPE_RULES } from "../../src/lib/mystery-content/validate.ts";
@@ -14,6 +15,8 @@ import { syntheticMysteryPackage } from "../unit/fixtures/synthetic-mystery-pack
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bucket = "private-mystery-packages";
+const db = "supabase_db_one-killer-party";
+const psqlArgs = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"];
 const metadata = {
   provenance: "synthetic:local-integration",
   approvedBy: "local-test-operator",
@@ -74,6 +77,112 @@ function runPublisher(inputPath, status) {
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+function queryDatabase(sql) {
+  return execFileSync("docker", ["exec", db, ...psqlArgs, "-c", sql], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5_000,
+  }).trim();
+}
+
+function publicationSession(name) {
+  const child = spawn("docker", [
+    "exec", "-i", "-e", `PGAPPNAME=${name}`,
+    "-e", "PGOPTIONS=-c statement_timeout=15000 -c idle_in_transaction_session_timeout=15000",
+    db, ...psqlArgs, "-v", "VERBOSITY=verbose",
+  ], { stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+  child.stdin.on("error", () => {}); // Report premature closure via the process result.
+  const done = new Promise((resolve) => {
+    child.once("error", (error) => resolve({ code: null, stdout, stderr: error.message }));
+    child.once("close", (code) => resolve({ code, stdout: stdout.trim(), stderr }));
+  });
+  return { name, input: child.stdin, output: () => stdout, done };
+}
+
+async function observePublication(probe, description) {
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    const observed = probe();
+    if (observed) return observed;
+    await sleep(50);
+  }
+  assert.fail(`Timed out waiting for ${description}`);
+}
+
+async function assertOverlappingPublications({ retries, conflicting }) {
+  const id = `synthetic-race-${randomUUID()}`;
+  const digest = "a".repeat(64);
+  const otherDigest = "b".repeat(64);
+  const objectPath = (hash) => `${id}/v1/${hash}.json`;
+  queryDatabase(`INSERT INTO storage.objects (bucket_id, name) VALUES
+    ('${bucket}', '${objectPath(digest)}'), ('${bucket}', '${objectPath(otherDigest)}')`);
+  const publish = (hash, provenance) => `SELECT public.publish_mystery_version(
+    '${id}', 'v1', 1, '${hash}', '${objectPath(hash)}', 'eight-role-prototype-v1',
+    '${provenance}', 'test-operator', 'test-approval');`;
+  const start = "BEGIN ISOLATION LEVEL READ COMMITTED;\nSET LOCAL ROLE mystery_operator;\n";
+  const first = publicationSession(`first-${id}`);
+  const contenders = Array.from({ length: retries }, (_, index) => ({
+    session: publicationSession(`retry-${index}-${id}`),
+    hash: digest,
+  }));
+  if (conflicting) contenders.push({ session: publicationSession(`conflict-${id}`), hash: otherDigest });
+  const sessions = [first, ...contenders.map(({ session }) => session)];
+  try {
+    first.input.write(`${start}${publish(digest, "synthetic:first")}\n\\echo READY\n`);
+    await observePublication(() => first.output().includes("READY\n"), "the first uncommitted publication");
+    for (const { session, hash } of contenders) {
+      session.input.end(`${start}${publish(hash, "synthetic:contender")}\nCOMMIT;\n`);
+    }
+
+    // Verify that each call really overlaps the uncommitted winner.
+    const contenderNames = contenders.map(({ session }) => `'${session.name}'`).join(", ");
+    await observePublication(() => queryDatabase(`
+      SELECT count(*)
+      FROM pg_catalog.pg_stat_activity AS waiter
+      JOIN pg_catalog.pg_stat_activity AS winner
+        ON winner.application_name = '${first.name}'
+       AND winner.pid = ANY(pg_catalog.pg_blocking_pids(waiter.pid))
+      WHERE waiter.application_name IN (${contenderNames});
+    `) === String(contenders.length), "all contenders to block on the winner");
+    first.input.end("COMMIT;\n");
+    const [winner, ...outcomes] = await Promise.all(sessions.map(({ done }) => done));
+    assert.equal(winner.code, 0, winner.stderr);
+    assert.equal(winner.stdout, "published\nREADY");
+    for (const [index, outcome] of outcomes.entries()) {
+      if (contenders[index].hash === digest) {
+        assert.equal(outcome.code, 0, outcome.stderr);
+        assert.equal(outcome.stdout, "already_published");
+      } else {
+        assert.equal(outcome.code, 3, outcome.stderr);
+        assert.match(outcome.stderr, /23505: mystery version conflict/);
+      }
+    }
+    assert.equal(queryDatabase(`SELECT digest_sha256, object_path, provenance
+      FROM private_mystery.published_versions WHERE mystery_id='${id}' AND version='v1'`),
+    `${digest}|${objectPath(digest)}|synthetic:first`);
+  } finally {
+    for (const { input } of sessions) {
+      if (!input.writableEnded && !input.destroyed) input.end();
+    }
+    await Promise.all(sessions.map(({ done }) => done));
+  }
+}
+
+test("overlapping publications of one version preserve its content", async (t) => {
+  const status = localStatus();
+  const database = new URL(status.DB_URL);
+  assert.ok(["postgres:", "postgresql:"].includes(database.protocol));
+  assert.equal(database.hostname, "127.0.0.1");
+  assert.equal(database.port, "54322");
+  assert.equal(database.pathname, "/postgres");
+  await t.test("two identical writers", () => assertOverlappingPublications({ retries: 1 }));
+  await t.test("three identical writers", () => assertOverlappingPublications({ retries: 2 }));
+  await t.test("identical and conflicting contenders",
+    () => assertOverlappingPublications({ retries: 1, conflicting: true }));
+});
 
 test("local operator publication, exact loading, retries and browser storage denial", async (t) => {
   const status = localStatus();

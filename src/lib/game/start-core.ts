@@ -1,4 +1,5 @@
 import { validPartyId } from "../host/core.ts";
+import { ACT_1, LOBBY } from "./phases.ts";
 import { isCanonicalId } from "../mystery-content/ids.ts";
 import { publishedVersionRefSchema, type PublishedVersionRef } from "../mystery-content/schema.ts";
 import type { TrustedPackageLoadResult } from "../mystery-content/trusted-loader-core.ts";
@@ -37,15 +38,15 @@ function parseSnapshot(raw: unknown, partyId: string) {
   if (!Array.isArray(raw) || raw.length !== 1 || !raw[0] || typeof raw[0] !== "object") return null;
   const row = raw[0] as Record<string, unknown>;
   if (row.party_id !== partyId || !validVersion(row.party_version)) return null;
-  if (row.status === "ACT_1" && validTimestamp(row.phase_started_at)) return { status: "ACT_1" as const };
-  if (row.status !== "LOBBY" || row.phase_started_at !== null) return null;
+  if (row.status === ACT_1 && validTimestamp(row.phase_started_at)) return { status: ACT_1 } as const;
+  if (row.status !== LOBBY || row.phase_started_at !== null) return null;
   const pin = publishedVersionRefSchema.safeParse({
     mysteryId: row.mystery_id, version: row.mystery_version,
     schemaVersion: row.schema_version, digestSha256: row.digest_sha256,
   });
   if (!pin.success || !Array.isArray(row.character_ids) || row.character_ids.length !== 8 ||
       !row.character_ids.every(isCanonicalId) || new Set(row.character_ids).size !== 8) return null;
-  return { status: "LOBBY" as const, pin: pin.data, characterIds: row.character_ids as string[] };
+  return { status: LOBBY, pin: pin.data, characterIds: row.character_ids as string[] } as const;
 }
 
 function readyPackage(raw: unknown, pin: PublishedVersionRef, registered: readonly string[]): boolean {
@@ -56,9 +57,9 @@ function readyPackage(raw: unknown, pin: PublishedVersionRef, registered: readon
       definition.schemaVersion !== pin.schemaVersion) return false;
   const roles = new Set(definition.characters.map(({ id }) => id));
   return registered.every((id) => roles.has(id)) &&
-    definition.publicEvents.some(({ releasePhase }) => releasePhase === "ACT_1") &&
+    definition.publicEvents.some(({ releasePhase }) => releasePhase === ACT_1) &&
     registered.every((id) => definition.objectives.some(
-      ({ characterId, releasePhase }) => characterId === id && releasePhase === "ACT_1",
+      ({ characterId, releasePhase }) => characterId === id && releasePhase === ACT_1,
     ));
 }
 
@@ -90,7 +91,7 @@ export async function startGame(
     if (!snapshot) return unavailable;
     let pin: PublishedVersionRef | null = null;
     let characterIds: readonly string[] | null = null;
-    if (snapshot.status === "LOBBY") {
+    if (snapshot.status === LOBBY) {
       pin = snapshot.pin;
       characterIds = snapshot.characterIds;
       const loaded = await dependencies.load(pin);

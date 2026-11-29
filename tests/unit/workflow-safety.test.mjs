@@ -27,8 +27,13 @@ test("local Supabase startup failures expose only categorical diagnostics", () =
 
   for (const name of ["database-security", "browser-integration"]) {
     assert.match(job(name),
-      /- name: Start disposable local Supabase\n        uses: \.\/\.github\/actions\/start-local-supabase/);
+      /- name: Start disposable local Supabase\n        id: local-supabase\n        uses: \.\/\.github\/actions\/start-local-supabase/);
+    assert.match(job(name), /if: runner.environment == 'github-hosted'\n        run: npm run local:supabase -- reserve-ci-ports/);
+    assert.match(job(name), /if: always\(\) && steps.local-supabase.outcome == 'success'\n        run: npm run local:supabase -- stop/);
   }
+  const copilotSetup = readFileSync(new URL("../../.github/workflows/copilot-setup-steps.yml", import.meta.url), "utf8");
+  assert.match(copilotSetup, /id: local-supabase\n        uses: \.\/\.github\/actions\/start-local-supabase/);
+  assert.match(copilotSetup, /if: always\(\) && steps.local-supabase.outcome == 'success'\n        run: npm run local:supabase -- stop/);
   // No job starts Supabase inline, where output suppression could drift.
   assert.doesNotMatch(workflow, /supabase start/);
   assert.equal([...workflow.matchAll(/uses: \.\//g)].length, 2);

@@ -134,6 +134,14 @@ An upload and registry insertion are **not atomic**. After partial failure, paus
 
 ### Pending activated-lobby deployment
 
+The additive `20261129020000` migration fixes concurrent registration of the
+same immutable package without changing the publication RPC or its grants.
+For an authorized owner-operated migration, review which registration layout
+the target uses: on a guarded Production installation the migration replaces
+only the private implementation behind the existing authorization wrapper.
+Verify that the wrapper and its grants are unchanged after migration. This
+migration does not publish or activate packages.
+
 The activated-lobby work is **not yet approved for Production**. Do not activate
 until its end-to-end tests and the owner-operated verification procedure below
 are complete and independently reviewed. Publication alone does not activate.

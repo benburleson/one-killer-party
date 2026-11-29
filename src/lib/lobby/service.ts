@@ -2,6 +2,7 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { isAuthApiError, isAuthSessionMissingError } from "@supabase/supabase-js";
+import { LOBBY } from "@/lib/game/phases";
 import { authClient, currentUserId } from "@/lib/host/auth";
 import { validPartyId, verifiedEmailHost, verifier } from "@/lib/host/core";
 import { serviceRoleClient } from "@/lib/supabase/service-client";
@@ -40,7 +41,7 @@ function membership(row: unknown, characters: readonly PublicCharacter[], dossie
   if (!row || typeof row !== "object") return null;
   const value = row as Row;
   if (!validPartyId(value.party_id) || !validPartyId(value.participant_id) ||
-      typeof value.display_name !== "string" || value.status !== "LOBBY" ||
+      typeof value.display_name !== "string" || value.status !== LOBBY ||
       typeof value.participant_count !== "number") return null;
   const assignedCharacterId = value.assigned_character_id;
   const assignedCharacter = assignedCharacterId === null
@@ -184,7 +185,7 @@ export function lobbyService() {
     /** One authorized read of the party and its roster for the verified host. */
     async hostRoster(host: string, partyId: string): Promise<{
       partyId: string;
-      status: "LOBBY";
+      status: typeof LOBBY;
       mysteryId: string;
       title: string;
       characters: readonly PublicCharacter[];
@@ -196,7 +197,7 @@ export function lobbyService() {
       const partyData = await call("get_host_party", { p_host: host, p_party_id: partyId });
       if (!Array.isArray(partyData) || partyData.length !== 1) throw new Error("Lobby command unavailable");
       const party = partyData[0] as Row;
-      if (party.party_id !== partyId || party.status !== "LOBBY" ||
+      if (party.party_id !== partyId || party.status !== LOBBY ||
           !Number.isSafeInteger(party.version)) {
         throw new Error("Lobby command unavailable");
       }
@@ -226,7 +227,7 @@ export function lobbyService() {
       });
       return {
         partyId,
-        status: "LOBBY",
+        status: LOBBY,
         mysteryId: party.mystery_id as string,
         title: catalog.title,
         characters: catalog.characters,

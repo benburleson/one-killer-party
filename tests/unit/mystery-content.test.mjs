@@ -505,7 +505,8 @@ test("the content module is pure and only wired into trusted server code", () =>
   const files = ["canonical-json.ts", "ids.ts", "integrity.ts", "issues.ts", "schema.ts", "validate.ts"];
   const imports = files.flatMap((name) =>
     [...readFileSync(new URL(name, moduleUrl), "utf8").matchAll(/^import [^;]*?from "([^"]+)";$/gms)].map(([, target]) => target));
-  assert.deepEqual([...new Set(imports.filter((target) => !target.startsWith("./")))].sort(), ["node:crypto", "zod"]);
+  assert.deepEqual([...new Set(imports.filter((target) => !target.startsWith("./")))].sort(),
+    ["../game/phases.ts", "node:crypto", "zod"]);
   for (const name of files) {
     const source = readFileSync(new URL(name, moduleUrl), "utf8");
     assert.doesNotMatch(source, /"use client"|process\.env|console\.|\bfetch\(|node:fs|supabase|next\//i, name);

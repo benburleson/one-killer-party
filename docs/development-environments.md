@@ -83,8 +83,29 @@ that focused run is not evidence of a full-suite pass. Record each full run,
 its commit and any failures; three successes on a prior commit do not validate
 a changed candidate.
 
-If startup fails, check Docker reachability, image-pull availability, port
-conflicts and local container health first, without sharing raw status output.
+Before starting Supabase, the shared runner checks the TCP ports for the API
+(54321), database (54322), Studio (54323), captured mail UI (54324), analytics
+(54327), and Edge Functions inspector (8083). Browser tests require the captured
+mail UI to read test sign-in links. A busy port fails setup before the runner
+claims the stack: it does not stop the listener, reset a database, or retry.
+Use `--reuse` only for an already prepared, exclusively owned stack. Otherwise,
+identify the listener locally and release the port only if you own it, or use
+an isolated dev container. CI and Copilot run their separate cleanup step only
+after a successful prepare; a failure after acquisition is handled by the
+shared runner itself.
+
+On GitHub-hosted Linux CI runners, setup also adds only the Supabase startup
+ports to the runner's existing ephemeral-port reservations when supported.
+This prevents automatic local socket allocation from borrowing those ports
+without changing the app or Supabase endpoints. It does not evict existing
+listeners or prevent future explicit binds, so the preflight still runs.
+CI run [46215697596](https://github.com/benburleson/one-killer-party/actions/runs/46215697596)
+reported a browser-job startup `port-conflict` but did not identify a port or
+owner. Ephemeral allocation is one possible explanation, not a confirmed cause.
+
+Startup failure diagnostics include only the category and configured service/port
+pairs explicitly found busy or named in a bind error. Do not share raw CLI or
+Docker output, status, process listings, or credentials.
 If setup succeeds but a scenario fails, classify the failing operation and
 inspect safe status categories, request counts and reconciliation transitions
 before deciding whether the application or test is at fault. CI's **Supabase

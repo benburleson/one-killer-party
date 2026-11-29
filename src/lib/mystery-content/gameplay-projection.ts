@@ -1,8 +1,7 @@
+import { ACT_1, ACT_2, ACT_3, LOBBY, isGameplayPhase } from "../game/phases.ts";
 import type {
   ItemKind, MysteryDefinition, ReleasePhase,
 } from "./schema.ts";
-
-export type GameplayPhase = "LOBBY" | "ACT_1";
 
 export type GameplayItem = Readonly<{
   id: string;
@@ -31,16 +30,16 @@ export type GameplayOwnCharacterProjection = Readonly<{
 // Future authored phases have ranks, but are not accepted as current game phases.
 function phaseRank(phase: unknown): number | null {
   switch (phase) {
-    case "LOBBY": return 0;
-    case "ACT_1": return 1;
-    case "ACT_2": return 2;
-    case "ACT_3": return 3;
+    case LOBBY: return 0;
+    case ACT_1: return 1;
+    case ACT_2: return 2;
+    case ACT_3: return 3;
     default: return null;
   }
 }
 
 function currentRank(phase: unknown): number | null {
-  return phase === "LOBBY" || phase === "ACT_1" ? phaseRank(phase) : null;
+  return isGameplayPhase(phase) ? phaseRank(phase) : null;
 }
 
 function isReleased(releasePhase: ReleasePhase, rank: number): boolean {

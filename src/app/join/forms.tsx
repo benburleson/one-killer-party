@@ -2,6 +2,7 @@
 
 import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { LOBBY } from "@/lib/game/phases";
 import { joinParty, redeemRecovery, type GuestFormState } from "./actions";
 import { ClearFragment } from "./clear-fragment";
 import { TurnstileWidget } from "../turnstile-widget";
@@ -18,7 +19,7 @@ function validMembership(value: unknown): value is GuestMembership {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   if (typeof item.partyId !== "string" || typeof item.participantId !== "string" ||
-      typeof item.displayName !== "string" || item.status !== "LOBBY" ||
+      typeof item.displayName !== "string" || item.status !== LOBBY ||
       !Number.isSafeInteger(item.participantCount) || !Number.isSafeInteger(item.version) ||
       (item.version as number) < 0 || typeof item.dossierAvailable !== "boolean") return false;
   if (item.assignedCharacterId === null) return item.assignedCharacter === null;
