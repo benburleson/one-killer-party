@@ -59,6 +59,10 @@ SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000
   '10000000-0000-4000-8000-000000000001',1,'synthetic-start','v1',1,repeat('a',64),
   ARRAY['role-1','role-2','role-3','role-4','role-5','role-6','role-7','role-8'])), 'conflict', 'stale version denied');
 SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000001',NULL,NULL,NULL,NULL,NULL,NULL)), 'unavailable', 'null version denied in lobby');
+SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000001',-1,NULL,NULL,NULL,NULL,NULL)), 'unavailable', 'negative version denied in lobby');
+SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
   '10000000-0000-4000-8000-000000000001',0,'synthetic-start','v1',1,repeat('b',64),
   ARRAY['role-1','role-2','role-3','role-4','role-5','role-6','role-7','role-8'])), 'not_ready', 'wrong pin denied');
 SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
@@ -121,7 +125,11 @@ SELECT ok((SELECT p.status='ACT_1' AND p.version=1 AND p.phase_started_at=e.occu
   AND (SELECT revoked_at IS NOT NULL FROM public.invitation_credentials WHERE party_id='10000000-0000-4000-8000-000000000001'),
   'state, event and invite transition atomically');
 SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
-  '10000000-0000-4000-8000-000000000001',NULL,NULL,NULL,NULL,NULL,NULL)), 'already_started', 'owner retry does not need storage preflight');
+  '10000000-0000-4000-8000-000000000001',0,NULL,NULL,NULL,NULL,NULL)), 'already_started', 'owner retry does not need storage preflight');
+SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000001',NULL,NULL,NULL,NULL,NULL,NULL)), 'unavailable', 'null version denied after start');
+SELECT is((SELECT outcome FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000001',-1,NULL,NULL,NULL,NULL,NULL)), 'unavailable', 'negative version denied after start');
 SELECT is((SELECT count(*)::integer FROM public.party_phase_events), 1, 'retry creates no event');
 SELECT throws_ok($$UPDATE public.party_phase_events SET occurred_at=now()$$, '55000', NULL, 'events cannot be updated');
 SELECT throws_ok($$DELETE FROM public.party_phase_events$$, '55000', NULL, 'events cannot be deleted');
@@ -153,6 +161,6 @@ SELECT is((SELECT count(*)::integer FROM public.get_guest_membership('00000000-0
 SELECT ok((SELECT p.version=2 AND p.phase_started_at=e.occurred_at FROM public.parties p JOIN public.party_phase_events e ON e.party_id=p.id
   WHERE p.id='10000000-0000-4000-8000-000000000001'), 'recovery increments version without resetting phase');
 SELECT is((SELECT party_version FROM public.start_party_act_1('00000000-0000-4000-8000-000000000001',
-  '10000000-0000-4000-8000-000000000001',NULL,NULL,NULL,NULL,NULL,NULL)), 2, 'retry returns current canonical version after recovery');
+  '10000000-0000-4000-8000-000000000001',0,NULL,NULL,NULL,NULL,NULL)), 2, 'retry returns current canonical version after recovery');
 SELECT * FROM finish();
 ROLLBACK;

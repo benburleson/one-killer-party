@@ -150,6 +150,21 @@ test("already-started reconciliation bypasses Storage and rechecks session", asy
   assert.equal(starts, 0);
 });
 
+test("already-started retry rejects missing or invalid expected versions before any RPC", async () => {
+  let identities = 0, snapshots = 0, starts = 0;
+  const dep = dependencies({
+    identity: async () => { identities++; return identity(); },
+    snapshot: async () => { snapshots++; return [{ ...row(), status: "ACT_1", phase_started_at: timestamp }]; },
+    start: async () => { starts++; },
+  });
+  for (const version of [null, undefined, -1, 0.5, 2147483648, "12", NaN]) {
+    assert.deepEqual(await startGame(party, version, true, dep), { kind: "unavailable" });
+  }
+  assert.equal(identities, 0);
+  assert.equal(snapshots, 0);
+  assert.equal(starts, 0);
+});
+
 test("only known well-formed outcomes are returned; uncertain command result is unknown", async () => {
   for (const outcome of ["conflict", "not_ready"]) {
     assert.deepEqual(await call(dependencies({

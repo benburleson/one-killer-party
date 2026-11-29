@@ -124,13 +124,16 @@ BEGIN
   IF NOT FOUND THEN
     RETURN QUERY SELECT 'unavailable'::text, NULL::integer, NULL::timestamptz; RETURN;
   END IF;
+  IF p_expected_version IS NULL OR p_expected_version < 0 THEN
+    RETURN QUERY SELECT 'unavailable'::text, NULL::integer, NULL::timestamptz; RETURN;
+  END IF;
   IF v_party.status = 'ACT_1' THEN
     RETURN QUERY SELECT 'already_started'::text, v_party.version, v_party.phase_started_at; RETURN;
   END IF;
   IF v_party.status <> 'LOBBY' THEN
     RETURN QUERY SELECT 'unavailable'::text, NULL::integer, NULL::timestamptz; RETURN;
   END IF;
-  IF p_expected_version IS NULL OR v_party.version <> p_expected_version THEN
+  IF v_party.version <> p_expected_version THEN
     RETURN QUERY SELECT 'conflict'::text, v_party.version, NULL::timestamptz; RETURN;
   END IF;
   IF v_party.mystery_schema_version IS NULL OR v_party.mystery_digest_sha256 IS NULL
