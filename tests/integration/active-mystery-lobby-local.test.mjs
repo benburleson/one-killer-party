@@ -421,6 +421,22 @@ test("local published versions create pinned lobbies and project only public met
     });
     assert.equal(actRecovered.error, null);
     assert.equal(actRecovered.data[0].outcome, "recovered");
+    assert.equal(actRecovered.data[0].party_id, party1);
+    assert.equal(actRecovered.data[0].participant_id, members[0]);
+    assert.equal(actRecovered.data[0].status, "ACT_1");
+    const activeSnapshot = (await snapshot(party1, actRecoveryPrincipal))[0];
+    assert.equal(activeSnapshot.participant_id, members[0]);
+    assert.equal(activeSnapshot.principal_id, actRecoveryPrincipal);
+    assert.equal(activeSnapshot.status, "ACT_1");
+    assert.equal(activeSnapshot.assigned_character_id, "role-1");
+    assert.equal(activeSnapshot.digest_sha256, first.ref.digestSha256);
+    assert.deepEqual(await snapshot(party1, recoveryPrincipal), []);
+    const replay = await runtime.rpc("redeem_participant_recovery", {
+      p_new_principal: actRecoveryPrincipal, p_verifier_hash: actRecoveryHash,
+      p_rate_bucket_hash: actRecoveryBucket,
+    });
+    assert.equal(replay.error, null);
+    assert.equal(replay.data[0].outcome, "unavailable");
     assert.deepEqual(await recoveredGameplay.own(party1), { kind: "unauthorized" });
     const rebound = await gameplay(actRecoveryPrincipal).own(party1);
     assert.equal(rebound.kind, "ok");

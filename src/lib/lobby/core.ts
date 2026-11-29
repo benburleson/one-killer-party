@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { LOBBY } from "../game/phases.ts";
+import { ACT_1, LOBBY } from "../game/phases.ts";
 
 const recoveryTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
@@ -50,6 +50,32 @@ export async function committedGuestResult<T>(
     return { outcome, membership: await project() };
   } catch {
     return { outcome, membership: null };
+  }
+}
+
+export async function committedRecoveryResult<T>(
+  principal: string,
+  partyId: string,
+  participantId: string,
+  project: () => Promise<T | null>,
+  snapshot: () => Promise<unknown>,
+): Promise<{ outcome: "recovered"; membership: T | null; active: boolean }> {
+  try {
+    const membership = await project();
+    if (membership) return { outcome: "recovered", membership, active: false };
+  } catch {
+    // The mutation has committed even if the lobby projection cannot be read.
+  }
+  try {
+    const rows = await snapshot();
+    const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+    const active = !!row && typeof row === "object" &&
+      row.party_id === partyId && row.principal_id === principal &&
+      row.participant_id === participantId && row.status === ACT_1 &&
+      Number.isSafeInteger(row.party_version) && row.party_version >= 0;
+    return { outcome: "recovered", membership: null, active };
+  } catch {
+    return { outcome: "recovered", membership: null, active: false };
   }
 }
 

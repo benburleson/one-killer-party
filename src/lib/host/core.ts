@@ -1,5 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
-import { LOBBY } from "../game/phases.ts";
+import { LOBBY, isGameplayPhase, type GameplayPhase } from "../game/phases.ts";
 import { publishedVersionRefSchema, type PublishedVersionRef } from "../mystery-content/schema.ts";
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -99,20 +99,24 @@ type Dependencies = {
   >;
   code?: () => string;
 };
-export type Party = { partyId: string; status: string; version: number; mysteryId?: string };
+export type Party = { partyId: string; status: GameplayPhase; version: number; phaseStartedAt: string | null; mysteryId?: string };
 export type IssueResult = { kind: "issued"; partyId: string; code: string } |
   { kind: "existing"; partyId: string } | { kind: "unavailable" };
 
-function party(row: unknown, includeMystery = false): Party | null {
+export function hostPartyState(row: unknown, includeMystery = false, snapshot = false): Party | null {
   if (!row || typeof row !== "object") return null;
   const r = row as Record<string, unknown>;
-  if (!validPartyId(r.party_id) || r.status !== LOBBY ||
-      typeof r.version !== "number" || !Number.isSafeInteger(r.version) || r.version < 0 ||
+  const version = snapshot ? r.party_version : r.version;
+  if (!validPartyId(r.party_id) || !isGameplayPhase(r.status) ||
+      typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 || version > 2147483647 ||
+      (r.status === LOBBY ? r.phase_started_at !== null :
+        typeof r.phase_started_at !== "string" || !Number.isFinite(Date.parse(r.phase_started_at))) ||
       (includeMystery && typeof r.mystery_id !== "string")) return null;
   return {
     partyId: r.party_id,
     status: r.status,
-    version: r.version,
+    version,
+    phaseStartedAt: r.phase_started_at as string | null,
     ...(includeMystery ? { mysteryId: r.mystery_id as string } : {}),
   };
 }
@@ -126,19 +130,19 @@ export function hostService(deps: Dependencies) {
   return {
     async list(): Promise<Party[]> {
       const host = await verifiedUser();
-      const { data, error } = await deps.rpc("list_host_parties", { p_host: host });
+      const { data, error } = await deps.rpc("list_host_party_states", { p_host: host });
       if (error || !Array.isArray(data)) throw new Error("Unavailable");
-      const rows = data.map((row) => party(row));
+      const rows = data.map((row) => hostPartyState(row));
       if (rows.some((row) => row === null)) throw new Error("Unavailable");
       return rows as Party[];
     },
     async get(id: unknown): Promise<Party | null> {
       const host = await verifiedUser();
       if (!validPartyId(id)) return null;
-      const { data, error } = await deps.rpc("get_host_party", { p_host: host, p_party_id: id });
+      const { data, error } = await deps.rpc("get_game_start_snapshot", { p_host: host, p_party_id: id });
       if (error || !Array.isArray(data) || data.length > 1) throw new Error("Unavailable");
       if (!data.length) return null;
-      const result = party(data[0], true);
+      const result = hostPartyState(data[0], true, true);
       if (!result || result.partyId !== id) throw new Error("Unavailable");
       return result;
     },
@@ -148,8 +152,11 @@ export function hostService(deps: Dependencies) {
       const existing = await deps.rpc("get_host_party", { p_host: host, p_party_id: id });
       if (existing.error || !Array.isArray(existing.data) || existing.data.length > 1) return { kind: "unavailable" };
       if (existing.data.length === 1) {
-        const found = party(existing.data[0], true);
-        return found?.partyId === id ? { kind: "existing", partyId: id } : { kind: "unavailable" };
+        const found = existing.data[0] as Record<string, unknown> | null;
+        return found && found.party_id === id && isGameplayPhase(found.status) &&
+          typeof found.version === "number" && Number.isSafeInteger(found.version) &&
+          found.version >= 0 && found.version <= 2147483647 && typeof found.mystery_id === "string"
+          ? { kind: "existing", partyId: id } : { kind: "unavailable" };
       }
       const active = await deps.rpc("get_active_mystery", {});
       if (active.error || !Array.isArray(active.data) || active.data.length !== 1 ||

@@ -353,7 +353,7 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     await expect.poll(async () => {
       const outcomes = await Promise.all(recoveryPages.map(async (recoveryPage) => ({
         recovered: await recoveryPage.getByText("Your display name: Alex Guest").count(),
-        rejected: await recoveryPage.getByText("Recovery could not be completed. Ask the host to verify your identity and issue a new credential.").count(),
+        rejected: await recoveryPage.getByText("Recovery could not be confirmed. Check your party access or ask the host for help before requesting another credential.").count(),
       })));
       return outcomes.reduce((sum, outcome) => sum + outcome.recovered, 0) === 1 &&
         outcomes.reduce((sum, outcome) => sum + outcome.rejected, 0) === 1;

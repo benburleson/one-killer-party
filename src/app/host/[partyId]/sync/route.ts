@@ -11,7 +11,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ par
     if (!confirmed?.isHost || confirmed.id !== user.id || confirmed.context !== user.context) {
       return new Response(null, { status: 503, headers });
     }
-    return Response.json({ version: roster.version, context: user.context }, { headers });
+    return Response.json({
+      version: roster.version, status: roster.status, phaseStartedAt: roster.phaseStartedAt,
+      context: user.context,
+    }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

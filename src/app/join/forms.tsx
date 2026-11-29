@@ -9,7 +9,7 @@ import { TurnstileWidget } from "../turnstile-widget";
 import { useLobbySync } from "../lobby-sync";
 import { invalidatePrivateUI, MyCharacter } from "../my-character";
 import { membershipContextKey } from "../dossier-client";
-import { pendingLobbyStatus, type PendingLobbyKind } from "./guest-lobby-state";
+import { pendingLobbyResolved, pendingLobbyStatus, type PendingLobbyKind } from "./guest-lobby-state";
 type GuestMembership = NonNullable<GuestFormState["membership"]>;
 
 const button = "rounded bg-amber-300 px-4 py-2 font-semibold text-gray-950 disabled:opacity-50";
@@ -67,7 +67,7 @@ function JoinForm({
   code: string;
   setCode: (value: string) => void;
   onJoined: (membership: NonNullable<GuestFormState["membership"]>) => void;
-  onPending: (kind: "joined" | "recovered") => void;
+  onPending: (kind: "joined" | "recovered", target?: GuestFormState["recoveryTarget"]) => void;
 }) {
   const [state, action, pending] = useActionState(joinParty, {});
   const [verified, setVerified] = useState(false);
@@ -112,18 +112,21 @@ function JoinForm({
 function RecoveryForm({
   onRecovered,
   onPending,
+  onActiveRecovery,
 }: {
   onRecovered: (membership: NonNullable<GuestFormState["membership"]>) => void;
-  onPending: (kind: "joined" | "recovered") => void;
+  onPending: (kind: "joined" | "recovered", target?: GuestFormState["recoveryTarget"]) => void;
+  onActiveRecovery: () => void;
 }) {
   const [state, action, pending] = useActionState(redeemRecovery, {});
   const [verified, setVerified] = useState(false);
   const [token, setToken] = useState("");
   useEffect(() => {
     if (state.membership) onRecovered(state.membership);
-    else if (state.projectionPending) onPending(state.projectionPending);
-  }, [state.membership, state.projectionPending, onRecovered, onPending]);
-  if (state.membership || state.projectionPending) return null;
+    else if (state.projectionPending) onPending(state.projectionPending, state.recoveryTarget);
+    else if (state.activeRecovery) onActiveRecovery();
+  }, [state.membership, state.projectionPending, state.recoveryTarget, state.activeRecovery, onRecovered, onPending, onActiveRecovery]);
+  if (state.membership || state.projectionPending || state.activeRecovery) return null;
   return (
     <form action={action} className="mt-8 space-y-4 border-t border-gray-600 pt-6">
       <h2 className="text-xl font-semibold">Recover a guest session</h2>
@@ -157,30 +160,39 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
   const previousMembers = useRef(existingMemberships.map((membership) => membership.participantId));
   const previousContexts = useRef(membershipContextKey(existingMemberships));
   const [recovering, setRecovering] = useState(false);
+  const [activeRecovery, setActiveRecovery] = useState(false);
   const [validated, setValidated] = useState(false);
   const [reconciliation, setReconciliation] = useState(0);
   const [awaitingLobby, setAwaitingLobby] = useState<PendingLobbyKind | null>(
     membershipUnavailable ? "existing" : null,
   );
+  const pendingTarget = useRef<GuestFormState["recoveryTarget"]>(undefined);
   const [syncUnauthorized, setSyncUnauthorized] = useState(false);
   const joined = useCallback((membership: GuestMembership) => {
     invalidatePrivateUI(true);
     setValidated(false);
-    previousContexts.current = membershipContextKey([membership]);
-    previousMembers.current = [membership.participantId];
+    previousContexts.current = "";
+    previousMembers.current = [...new Set([...previousMembers.current, membership.participantId])];
     setLostMembership(false);
     setRecovering(false);
     setAwaitingLobby(null);
     setSyncUnauthorized(false);
-    setMemberships([membership]);
+    setMemberships((current) => [...current.filter((item) => item.participantId !== membership.participantId), membership]);
   }, []);
-  const pendingProjection = useCallback((kind: "joined" | "recovered") => {
+  const pendingProjection = useCallback((kind: "joined" | "recovered", target?: GuestFormState["recoveryTarget"]) => {
     invalidatePrivateUI(true);
     setValidated(false);
     setLostMembership(false);
     setInviteCode("");
     setSyncUnauthorized(false);
+    pendingTarget.current = target;
     setAwaitingLobby(kind);
+  }, []);
+  const completedActiveRecovery = useCallback(() => {
+    invalidatePrivateUI(true);
+    setValidated(false);
+    setRecovering(false);
+    setActiveRecovery(true);
   }, []);
   const { reconnecting, refresh } = useLobbySync(
     memberships.length || awaitingLobby ? "/join/sync" : null,
@@ -197,7 +209,11 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
       previousMembers.current = currentIds;
       setMemberships(data.memberships);
       setSyncUnauthorized(false);
-      if (data.memberships.length || awaitingLobby === "existing") setAwaitingLobby(null);
+      if (pendingLobbyResolved(awaitingLobby, pendingTarget.current ?? null, data.memberships)) {
+        pendingTarget.current = undefined;
+        setAwaitingLobby(null);
+        setRecovering(false);
+      }
       setValidated(true);
       setReconciliation((value) => value + 1);
     },
@@ -214,13 +230,12 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
       <ClearFragment onCode={setInviteCode} />
       {reconnecting && !syncUnauthorized && (memberships.length > 0 || awaitingLobby) && <p role="status" className="mt-4 text-sm">Reconnecting to the lobby…</p>}
       {lostMembership && <p role="status" className="mt-4">This browser no longer has access to that lobby. Ask the host for help.</p>}
-      {memberships.length ? (
-        <div className="mt-8 space-y-4">
-          {memberships.map((membership) => (
-            <WaitingLobby key={membership.participantId} membership={membership} refresh={refresh} validated={validated} reconciliation={reconciliation} />
-          ))}
-        </div>
-      ) : awaitingLobby ? (
+      {activeRecovery && (
+        <section className="mt-8 space-y-3 rounded border border-amber-300 p-4" role="status">
+          <p>Recovery completed. The game has started; this page does not yet show the active game. Ask your host for help with next steps.</p>
+        </section>
+      )}
+      {awaitingLobby && (
         <section className="mt-8 space-y-3 rounded border border-amber-300 p-4" role="status">
           <p>{pendingLobbyStatus(awaitingLobby, syncUnauthorized).message}</p>
           {pendingLobbyStatus(awaitingLobby, syncUnauthorized).canRetry && <>
@@ -228,26 +243,35 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
           </>}
           <a href="/join" className="underline">Reload lobby</a>
         </section>
-      ) : hostSession ? (
+      )}
+      {memberships.length > 0 && (
+        <div className="mt-8 space-y-4">
+          {memberships.map((membership) => (
+            <WaitingLobby key={membership.participantId} membership={membership} refresh={refresh} validated={validated} reconciliation={reconciliation} />
+          ))}
+        </div>
+      )}
+      {!memberships.length && !activeRecovery && !awaitingLobby && hostSession && (
         <section className="mt-8 space-y-4 rounded border border-amber-300 p-4" role="status">
           <h2 className="text-xl font-semibold">Open this invitation in a private window</h2>
           <p>You’re signed in as a host in this browser. To join as a guest without replacing your host session, open the invitation in a private/incognito window or a different browser.</p>
           <p>Your host session here will stay signed in.</p>
           <Link href="/host" className="inline-block underline">Return to host dashboard</Link>
         </section>
-      ) : (
+      )}
+      {!activeRecovery && !awaitingLobby && !hostSession && (
         <section className="mt-6 space-y-4">
           {recovering ? (
-            <RecoveryForm onRecovered={joined} onPending={pendingProjection} />
-          ) : (
+            <RecoveryForm onRecovered={joined} onPending={pendingProjection} onActiveRecovery={completedActiveRecovery} />
+          ) : !memberships.length ? (
             <JoinForm code={inviteCode} setCode={setInviteCode} onJoined={joined} onPending={pendingProjection} />
-          )}
+          ) : null}
           <button
             type="button"
             className="text-sm text-amber-300 underline"
             onClick={() => setRecovering((value) => !value)}
           >
-            {recovering ? "Join with an invitation code instead" : "Lost access to your guest session? Recover it"}
+            {recovering ? (memberships.length ? "Cancel recovery" : "Join with an invitation code instead") : "Lost access to your guest session? Recover it"}
           </button>
         </section>
       )}
