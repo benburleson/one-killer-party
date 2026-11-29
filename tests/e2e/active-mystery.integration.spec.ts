@@ -498,6 +498,7 @@ test("gameplay content is phase-gated and principal-scoped in the browser", asyn
       return data;
     };
     const started = await startGame(before.context.partyId, before.context.partyVersion, true, {
+      gate: () => true,
       identity: async () => identity,
       snapshot,
       load: (pin) => loadTrustedPublishedMystery(pin, store),

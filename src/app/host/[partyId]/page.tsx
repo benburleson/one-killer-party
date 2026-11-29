@@ -8,6 +8,7 @@ import { AssignCharacterForm, EnrollHostForm, RecoveryForm, RemoveParticipantFor
 import { signOut } from "../actions";
 import { HostLobbySync } from "../../lobby-sync";
 import { getPartyReadiness } from "@/lib/game/readiness";
+import { gameStartEnabled } from "@/lib/game/start";
 
 async function Party({ params }: { params: Promise<{ partyId: string }> }) {
   await connection();
@@ -43,7 +44,8 @@ async function Party({ params }: { params: Promise<{ partyId: string }> }) {
       participantId={hostParticipant?.participantId ?? null}
       characterId={hostParticipant?.assignedCharacterId ?? null}
       dossierAvailable={party.dossierAvailable} phase={party.status}
-      phaseStartedAt={party.phaseStartedAt} readiness={readiness?.kind ?? null} />
+      phaseStartedAt={party.phaseStartedAt} readiness={readiness?.kind ?? null}
+      startEnabled={gameStartEnabled()} />
     <h2 className="mb-3 mt-8 text-xl font-semibold">Public character roster</h2>
     <ul className="grid gap-3 sm:grid-cols-2" aria-label="Public character roster">
       {party.characters.map((character) => {
@@ -106,7 +108,7 @@ async function Party({ params }: { params: Promise<{ partyId: string }> }) {
 }
 
 export default function PartyPage({ params }: { params: Promise<{ partyId: string }> }) {
-  return <main className="min-h-screen bg-[#171923] px-6 py-12 text-white">
+  return <main className="min-h-screen bg-[#171923] px-4 py-8 text-white sm:px-6 sm:py-12">
     <div className="mx-auto max-w-2xl"><Link href="/" prefetch={false} className="text-amber-300">ONE KILLER PARTY</Link>
       <div className="mt-8"><Suspense fallback={<p>Loading party…</p>}><Party params={params} /></Suspense></div>
     </div>
