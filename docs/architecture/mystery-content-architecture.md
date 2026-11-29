@@ -266,3 +266,7 @@ availability/pins and retain rollback compatibility. Verify production
 deployment and safe smoke test separately under
 [production operations](../production-operations.md). No agent or CI production
 migration, private publication or manual deployment is authorized by this ADR.
+
+## Next gameplay architecture
+
+M2.2 describes the implemented lobby boundary. The proposed [game engine and Act I release contract](game-engine.md) extends it to committed gameplay phases while preserving immutable pins and role-only reads. See [Web Push](web-push.md) for optional change notices; no notification grants content access.

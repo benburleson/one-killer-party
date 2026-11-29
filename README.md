@@ -20,6 +20,7 @@ For evidence levels and remaining operational limits, see [Production operations
 | What the game should become | [Product vision](docs/product/product-vision.md), [gameplay](docs/product/gameplay-specification.md), [host/player flows](docs/product/host-and-player-flows.md) |
 | Story and unresolved product choices | [Blackwood Affair](docs/product/blackwood-affair.md), [decision register](docs/product/decisions-and-open-questions.md) |
 | Lobby database and authorization | [Lobby persistence](docs/architecture/lobby-persistence.md) |
+| Proposed game engine and notification architecture | [Game engine](docs/architecture/game-engine.md), [Web Push](docs/architecture/web-push.md) |
 | Private content boundaries and code contract | [Mystery architecture](docs/architecture/mystery-content-architecture.md), [package contract](docs/architecture/mystery-content-package.md) |
 | Start, test and troubleshoot development | [Development environments](docs/development-environments.md) |
 | Operate Production, authenticate publisher, back up and recover | [Production operations](docs/production-operations.md) |
