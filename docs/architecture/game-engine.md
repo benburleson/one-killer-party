@@ -1,6 +1,6 @@
 # Game engine and Act I architecture
 
-Status: proposed technical contract for owner review in M3.1 (#76). Product decisions D-036–D-046 are confirmed; this document does not describe deployed gameplay. Implement only LOBBY → ACT_1 in M3. See [gameplay](../product/gameplay-specification.md), [decisions](../product/decisions-and-open-questions.md), [content architecture](mystery-content-architecture.md), [notification architecture](web-push.md).
+Status: M3.1 design contract; M3.2 implements a service-only start foundation, not deployed gameplay. Product decisions D-036–D-046 are confirmed. Implement only LOBBY → ACT_1 in M3. See [gameplay](../product/gameplay-specification.md), [decisions](../product/decisions-and-open-questions.md), [content architecture](mystery-content-architecture.md), [notification architecture](web-push.md).
 
 ## Review of existing boundaries
 
@@ -39,6 +39,43 @@ Retain parties.status and optimistic version. Add a nullable server-generated ph
 Start is a dedicated same-origin server action; no generic setPhase endpoint. Client supplies party ID, expected version and explicit confirmation only; server resolves verified host and exact pin. Preflight load and verify complete pinned package, supported eight-player count and matching roster refs; require structural Act I availability (public opening event, valid dossiers and murderer briefing, per-role objectives as approved content readiness; empty optional items are valid). Do not invent missing prose. Verify host again after asynchronous load. RPC receives trusted verified pin and expected roster reference IDs if needed, locks party FOR UPDATE, checks owner, phase, version, registry FK/exact pin and set equality across refs and participants; use count, nonnull, uniqueness and membership constraints, not browser readiness. All mutations share party-first lock ordering; recovery locks party before participant/token or explicitly refactor competing ordering. Serialize join/start, assign/start, remove/start, recovery/start. Start closes admission by phase guard; revoke active invitation verifier and prevent rotation in same transaction (proposal; historical verifiers stay nonsecret). Previously issued recovery tokens remain valid only under existing identity/expiry/consumption rules. Atomic event and state commit; when push slice added, queue phase notice in same transaction. A retry after a lost response may report already started to owner; never re-execute or move to next phase. No server request waits for push network.
 
 Storage and Postgres cannot participate in one transaction: trusted preflight checks package availability, DB verifies immutable registered ref under lock; later Storage outage is possible. Fail closed on reads, show retry/reconnect, never fall back to another version or undo a committed start. Distinguish rejection from unknown outcome; reconcile before any repeat. Do not expose detailed package errors publicly.
+
+### M3.2 implementation and deployment gate
+
+The additive `20261129000000_game_start.sql` migration and `src/lib/game/`
+implement only the trusted start foundation. A phase event applies the matching
+state update in the same transaction; direct phase changes, timestamp changes
+and event updates/deletes are guarded. Event insertion and state share one
+database timestamp. The service-only command checks the immutable registry pin
+and roster under the party lock, and closes the active invitation. Recovery
+locks the party before its rate bucket and participant/token rows, preserving
+the role and phase. Existing recovery credentials remain subject to their
+normal expiry and consumption rules. Database owners and administrators who
+can bypass grants or disable triggers remain trusted; these protections are
+not a boundary against a hostile database administrator.
+
+The owner-only start snapshot supports reconciliation: a transport failure can
+mean the transaction committed, so check canonical state before repeating;
+an owning host's repeat reports the existing start without a second event.
+Storage verification is a preflight, not part of the database transaction.
+Never repin, fall back to the active pointer, or reverse a committed phase to
+handle an outage.
+
+The existing `get_guest_membership` and `get_lobby_party_pin` reads remain
+LOBBY-only; `host/core.ts`, `lobby/core.ts`, `lobby/service.ts`,
+`mystery-content/dossier-core.ts`, and the host/join pages and sync handlers
+also assume LOBBY. Some underlying host and dossier snapshot RPCs return
+other statuses, but their callers reject them. M3.3 must provide phase-aware
+public and own-content projections, M3.4 must adapt host reads and recovery,
+and M3.5 must complete player views and synchronization before a start surface
+is enabled. The old UI cannot handle started parties.
+
+Review the migration and its tests and back up the database and private
+Storage before any separately authorized owner-operated deployment. Keep
+Production start disabled; neither this migration nor a passing test authorizes
+activation, publication, or a Production start. Retain the schema and pinned
+objects during app rollback, and do not roll back to an incompatible app after
+any start. No agent-operated Production migration or deployment is permitted.
 
 ## Read authorization and projection
 
@@ -90,4 +127,4 @@ No real Blackwood content, ACT_2+, scoring, reveal, forced start, replacement, o
 
 ## Open technical and product items
 
-Owner review of this proposed technical contract required. Implementation details such as exact RPC/DTO names and SQL migration split may be chosen within invariants. Editorial timeline continuity, objective completeness, clue provenance, accusation lock/absent votes and scoring remain open; do not fabricate content. Production backup/recovery, public spoiler history and preview isolation remain separate. No assumption of instantaneous synchronization or guaranteed push delivery.
+Changes to this contract require owner review. Implementation details such as exact RPC/DTO names and SQL migration split may be chosen within invariants. Editorial timeline continuity, objective completeness, clue provenance, accusation lock/absent votes and scoring remain open; do not fabricate content. Production backup/recovery, public spoiler history and preview isolation remain separate. No assumption of instantaneous synchronization or guaranteed push delivery.
