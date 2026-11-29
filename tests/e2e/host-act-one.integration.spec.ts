@@ -189,6 +189,7 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     expect(sessionId).toMatch(/^[0-9a-f-]{36}$/i);
     const started = await startGame(partyId, before.context.partyVersion, true, {
+      gate: () => true,
       identity: async () => ({ principalId, sessionId }),
       async snapshot(id, principal) {
         const { data, error } = await runtime.rpc("get_game_start_snapshot", { p_party_id: id, p_host: principal });

@@ -519,8 +519,8 @@ test("the content module is pure and only wired into trusted server code", () =>
     .filter((name) => /mystery-content/.test(readFileSync(new URL(name, srcUrl), "utf8")));
   assert.deepEqual(importers.sort(), [
     "app/api/lobby/[partyId]/dossier/route.ts", "app/api/lobby/[partyId]/own-content/route.ts",
-    "app/api/lobby/[partyId]/public-content/route.ts", "app/host/gameplay-client.ts",
-    "app/host/host-gameplay.tsx", "lib/game/readiness-core.ts", "lib/game/readiness.ts",
+    "app/api/lobby/[partyId]/public-content/route.ts", "app/gameplay-client.ts",
+    "lib/game/readiness-core.ts", "lib/game/readiness.ts",
     "lib/game/start-core.ts", "lib/game/start.ts",
     "lib/host/core.ts", "lib/host/read-core.ts", "lib/host/service.ts", "lib/lobby/service.ts",
   ]);
