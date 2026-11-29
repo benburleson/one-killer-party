@@ -1,8 +1,19 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+// Host TCP endpoints enabled for `start` in supabase/config.toml.
+export const startupPorts = Object.freeze({
+  8083: "edge-inspector",
+  54321: "api",
+  54322: "database",
+  54323: "studio",
+  54324: "mail-ui",
+  54327: "analytics",
+});
+const reservedPortsPath = "/proc/sys/net/ipv4/ip_local_reserved_ports";
 
 export function localEnvironment(status) {
   if (status.API_URL !== "http://127.0.0.1:54321" ||
@@ -31,14 +42,98 @@ function environment() {
   }
 }
 
+const bindFailure = /\b(?:EADDRINUSE|address already in use|port (?:is )?already (?:allocated|in use)|port \d+ (?:is )?already in use|listen failed for host tcp port[^\n]*address in use)\b/i;
+const failureLines = output => String(output ?? "").split(/[\r\n]/).filter(line => !/^\s*Retrying\b/i.test(line));
+
 export function setupFailureCategory(output) {
-  const text = String(output ?? "");
+  const text = failureLines(output).join("\n");
+  if (bindFailure.test(text)) return "port-conflict";
   if (/toomanyrequests|rate limit/i.test(text)) return "image-pull-rate-limited";
-  if (/address already in use|port is already allocated/i.test(text)) return "port-conflict";
   if (/unhealthy|health check|timed out|timeout/i.test(text)) return "service-health-timeout";
   if (/cannot connect to the docker daemon|docker daemon/i.test(text)) return "docker-unavailable";
   if (/pull access denied|manifest unknown|failed to pull|error pulling/i.test(text)) return "image-pull-failed";
   return "unclassified";
+}
+
+function portDetails(ports) {
+  return Object.entries(startupPorts)
+    .filter(([port]) => ports.has(Number(port)))
+    .map(([port, service]) => `${service}=${port}`).join(", ");
+}
+
+export function startupBindPorts(output) {
+  const ports = new Set();
+  for (const line of failureLines(output)) {
+    if (!bindFailure.test(line)) continue;
+    const port = line.match(/\bBind for (?:[0-9a-f:.]+|\[[0-9a-f:]+\]):(\d{1,5}) failed: port is already allocated\b/i)?.[1] ??
+      line.match(/\b(?:listen tcp|failed to bind host port) (?:[0-9a-f:.]+|\[[0-9a-f:]+\]):(\d{1,5})(?:\/tcp)?:.*\baddress already in use\b/i)?.[1] ??
+      line.match(/\blisten failed for host tcp port (\d{1,5})(?=[:\s]).*\baddress (?:already )?in use\b/i)?.[1] ??
+      line.match(/\bport (\d{1,5}) (?:is )?already in use\b/i)?.[1];
+    if (Object.hasOwn(startupPorts, port)) ports.add(Number(port));
+  }
+  return portDetails(ports);
+}
+
+export function probeTcpPort(port, host) {
+  return new Promise(resolve => {
+    const server = createServer(socket => socket.destroy());
+    server.once("error", error => resolve(error.code));
+    server.listen({ host, port, exclusive: true, ipv6Only: host === "::" }, () => {
+      server.close(() => resolve("available"));
+    });
+  });
+}
+
+export async function assertStartupPortsAvailable(probe = probeTcpPort) {
+  const busy = new Set();
+  const unchecked = new Set();
+  for (const port of Object.keys(startupPorts).map(Number)) {
+    for (const host of ["0.0.0.0", "::"]) {
+      const state = await probe(port, host);
+      if (state === "EADDRINUSE") busy.add(port);
+      else if (state !== "available" &&
+        !(host === "::" && ["EAFNOSUPPORT", "EADDRNOTAVAIL"].includes(state))) unchecked.add(port);
+    }
+  }
+  if (busy.size) throw new Error(`Setup: TCP port preflight failed (category: port-conflict; busy: ${portDetails(busy)})`);
+  if (unchecked.size) throw new Error(`Setup: TCP port preflight failed (category: port-probe-unavailable; unchecked: ${portDetails(unchecked)})`);
+}
+
+export function mergeReservedPorts(current) {
+  const existing = current.trim();
+  const ranges = existing ? existing.split(",").map(value => {
+    const match = /^([1-9]\d{0,4})(?:-([1-9]\d{0,4}))?$/.exec(value);
+    if (!match) throw new Error("Unexpected reserved TCP port format");
+    const lower = Number(match[1]);
+    const upper = Number(match[2] ?? match[1]);
+    if (upper < lower || upper > 65535) throw new Error("Unexpected reserved TCP port range");
+    return [lower, upper];
+  }) : [];
+  const missing = Object.keys(startupPorts).map(Number)
+    .filter(port => !ranges.some(([from, to]) => from <= port && port <= to));
+  return [existing, ...missing].filter(Boolean).join(",");
+}
+
+function reserveCiPorts() {
+  if (process.platform !== "linux" || process.env.GITHUB_ACTIONS !== "true" ||
+      process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
+    throw new Error("Setup: TCP port reservation requires a GitHub-hosted Linux runner");
+  }
+  try {
+    const current = readFileSync(reservedPortsPath, "utf8").trim();
+    const next = mergeReservedPorts(current);
+    if (next !== current) {
+      const result = spawnSync("sudo", ["-n", "sysctl", "-q", "-w", `net.ipv4.ip_local_reserved_ports=${next}`], {
+        stdio: "ignore", timeout: 5_000,
+      });
+      if (result.error || result.status !== 0) throw new Error("TCP port reservation unavailable");
+      const applied = readFileSync(reservedPortsPath, "utf8").trim();
+      if (mergeReservedPorts(applied) !== applied) throw new Error("TCP port reservation unavailable");
+    }
+    console.log("Setup: hosted runner startup TCP ports reserved against ephemeral allocation");
+  } catch {
+    console.log("Setup: hosted runner TCP reservation unavailable; startup will use port preflight");
+  }
 }
 
 function run(command, args, env = process.env, quiet = false) {
@@ -47,17 +142,21 @@ function run(command, args, env = process.env, quiet = false) {
     stdio: quiet ? ["ignore", "pipe", "pipe"] : "inherit",
   });
   if (result.error || result.status !== 0) {
-    const category = quiet ? setupFailureCategory(`${result.stdout ?? ""}\n${result.stderr ?? ""}`) : "see output above";
-    throw new Error(`Operation failed: ${command} ${args.join(" ")} (category: ${category}; raw setup output suppressed when applicable)`);
+    const output = quiet ? `${result.stdout ?? ""}\n${result.stderr ?? ""}` : "";
+    const category = quiet ? setupFailureCategory(output) : "see output above";
+    const ports = category === "port-conflict" && command === "npx" &&
+      args[0] === "supabase" && args[1] === "start" ? startupBindPorts(output) : "";
+    throw new Error(`Operation failed: ${command} ${args.join(" ")} (category: ${category}; raw setup output suppressed when applicable${ports ? `; reported bind: ${ports}` : ""})`);
   }
 }
 
-function prepare(acquire) {
+async function prepare(acquire) {
   if (process.env.APP_URL && process.env.APP_URL !== "http://127.0.0.1:3000" ||
       process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_URL !== "http://127.0.0.1:54321") {
     throw new Error("Setup: remote application configuration refused");
   }
   run("docker", ["info"], process.env, true);
+  await assertStartupPortsAvailable();
   acquire();
   console.log("Setup: starting disposable Supabase (local only)");
   run("npx", ["supabase", "start"], process.env, true);
@@ -74,8 +173,8 @@ function stop() {
 
 export function options(argv) {
   const [mode, ...flags] = argv;
-  if (!["prepare", "environment", "database", "browser", "stop"].includes(mode)) {
-    throw new Error("Expected prepare, environment, database, browser or stop");
+  if (!["prepare", "environment", "database", "browser", "stop", "reserve-ci-ports"].includes(mode)) {
+    throw new Error("Expected prepare, environment, database, browser, stop or reserve-ci-ports");
   }
   const separator = flags.indexOf("--");
   const own = separator < 0 ? flags : flags.slice(0, separator);
@@ -89,9 +188,10 @@ export function options(argv) {
   return { mode, reuse: own.includes("--reuse"), runs: own.includes("--runs=3") ? 3 : 1, browserArgs };
 }
 
-export function main(argv) {
+export async function main(argv) {
   const { mode, reuse, runs, browserArgs } = options(argv);
   if (mode === "stop") return stop();
+  if (mode === "reserve-ci-ports") return reserveCiPorts();
   if (mode === "environment") {
     if (!process.env.GITHUB_ENV) throw new Error("Environment export requires GITHUB_ENV");
     const env = environment();
@@ -102,13 +202,10 @@ export function main(argv) {
     return;
   }
   let ownsStack = false;
-  let prepared = false;
   try {
-    const env = { ...process.env, ...(reuse ? environment() : prepare(() => { ownsStack = true; })) };
-    if (mode === "prepare") {
-      prepared = true;
-      return;
-    }
+    const local = reuse ? environment() : await prepare(() => { ownsStack = true; });
+    const env = { ...process.env, ...local };
+    if (mode === "prepare") return;
     if (mode === "database") {
       run("npx", ["supabase", "test", "db", "--local"], env);
       run("npm", ["run", "test:integration:mystery"], env);
@@ -120,13 +217,17 @@ export function main(argv) {
         run("npm", ["run", "test:e2e", "--", "--project=integration-desktop", "--project=integration-mobile", "--retries=0", ...browserArgs], env);
       }
     }
-  } finally {
-    if (ownsStack && !prepared) stop();
+  } catch (error) {
+    if (ownsStack) {
+      try { stop(); } catch (cleanupError) { console.error(cleanupError.message); }
+    }
+    throw error;
   }
+  if (ownsStack) stop();
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  try { main(process.argv.slice(2)); }
+  try { await main(process.argv.slice(2)); }
   catch (error) {
     console.error(error.message);
     process.exitCode = 1;

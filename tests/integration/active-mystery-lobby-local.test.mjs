@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { test } from "node:test";
 import { generateCode, hostService, verifier } from "../../src/lib/host/core.ts";
 import { startGame } from "../../src/lib/game/start-core.ts";
+import { getOwnGameplayCore, getPublicGameplayCore } from "../../src/lib/mystery-content/gameplay-core.ts";
 import { publishMysteryDefinition } from "../../src/lib/mystery-content/publication.ts";
 import { loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
 import { EIGHT_ROLE_PROTOTYPE_RULES } from "../../src/lib/mystery-content/validate.ts";
@@ -84,8 +85,17 @@ test("local published versions create pinned lobbies and project only public met
   one.mysteryId = mysteryId;
   one.version = "v1";
   one.objectives = one.characters.map(({ id }, index) => ({
-    id: `objective-${index + 1}`, characterId: id, releasePhase: "ACT_1", description: `Synthetic objective ${index + 1}`,
+    id: `objective-${index + 1}`, characterId: id, releasePhase: "ACT_1",
+    description: `${SYNTHETIC_SENTINELS.objective}-${index + 1}`,
   }));
+  one.items.push(
+    { ...one.items[3], id: "own-act-1", releasePhase: "ACT_1",
+      audience: { kind: "CHARACTER", characterId: "role-1" }, text: "SYNTHETIC-PRIVATE-ROLE-1" },
+    { ...one.items[3], id: "other-act-1", releasePhase: "ACT_1",
+      audience: { kind: "CHARACTER", characterId: "role-3" }, text: "SYNTHETIC-PRIVATE-ROLE-3" },
+    { ...one.items[3], id: "own-future", releasePhase: "ACT_2",
+      audience: { kind: "CHARACTER", characterId: "role-1" }, text: "SYNTHETIC-PRIVATE-FUTURE" },
+  );
   const two = JSON.parse(JSON.stringify(one).replaceAll('"role-', '"second-role-'));
   two.version = "v2";
   two.title = "Second synthetic public title";
@@ -97,6 +107,7 @@ test("local published versions create pinned lobbies and project only public met
   const guest = randomUUID();
   const extraGuests = Array.from({ length: 7 }, () => randomUUID());
   const recoveryPrincipal = randomUUID();
+  const actRecoveryPrincipal = randomUUID();
   const firstCode = generateCode();
   let secondCode = generateCode();
   while (secondCode === firstCode) secondCode = generateCode();
@@ -109,7 +120,7 @@ test("local published versions create pinned lobbies and project only public met
   psql(`INSERT INTO auth.users (id,aud,role,email) VALUES ('${host}','authenticated','authenticated','${host}@test.invalid'),
     ('${guest}','authenticated','authenticated','${guest}@test.invalid');
     INSERT INTO auth.users (id,aud,role,email,is_anonymous) VALUES
-    ${[...extraGuests, recoveryPrincipal].map((id) => `('${id}','authenticated','authenticated','${id}@test.invalid',true)`).join(",")}`);
+    ${[...extraGuests, recoveryPrincipal, actRecoveryPrincipal].map((id) => `('${id}','authenticated','authenticated','${id}@test.invalid',true)`).join(",")}`);
   const activate = (ref) => execFileSync("node", ["--experimental-strip-types", "scripts/activate-mystery-local.mjs",
     "--local", ref.mysteryId, ref.version, String(ref.schemaVersion), ref.digestSha256, "--confirm-local-activation"],
   { stdio: ["ignore", "ignore", "pipe"] });
@@ -125,6 +136,29 @@ test("local published versions create pinned lobbies and project only public met
     });
     assert.equal(result.error, null);
     return result.data;
+  };
+  const gameplaySnapshot = async (partyId, principal) => {
+    const result = await runtime.rpc("get_gameplay_authorization_snapshot", {
+      p_party_id: partyId, p_principal_id: principal,
+    });
+    assert.equal(result.error, null);
+    return result.data;
+  };
+  const gameplay = (principal, isHost = false) => {
+    const sessionId = randomUUID();
+    const dependencies = {
+      identity: async () => ({ principalId: principal, sessionId, isHost }),
+      snapshot: gameplaySnapshot,
+      load: (ref) => loadTrustedPublishedMystery(ref, store),
+    };
+    return {
+      public: (partyId) => getPublicGameplayCore(partyId, dependencies),
+      own: (partyId) => getOwnGameplayCore(partyId, dependencies),
+    };
+  };
+  const excludes = (value, forbidden) => {
+    const json = JSON.stringify(value);
+    for (const text of forbidden) assert.equal(json.includes(text), false, `unexpected ${text}`);
   };
   try {
     const legacyParty = randomUUID();
@@ -173,11 +207,31 @@ test("local published versions create pinned lobbies and project only public met
     });
     assert.equal(joined.error, null);
     assert.equal(joined.data[0].outcome, "joined");
+    const guestGameplay = gameplay(guest);
+    const hostGameplay = gameplay(host, true);
+    assert.deepEqual((await guestGameplay.public(party1)).content, { events: [], items: [] });
+    assert.deepEqual(await guestGameplay.own(party1), { kind: "unauthorized" });
+    assert.deepEqual(await guestGameplay.public(party2), { kind: "unauthorized" });
+    assert.deepEqual(await guestGameplay.own(party2), { kind: "unauthorized" });
+    assert.deepEqual(await gameplay(host).public(party2), { kind: "unauthorized" });
+    const hostOnly = await hostGameplay.public(party2);
+    assert.equal(hostOnly.kind, "ok");
+    assert.equal(hostOnly.context.participantId, null);
+    assert.equal(hostOnly.context.phase, "LOBBY");
+    assert.deepEqual(hostOnly.content, { events: [], items: [] });
+    assert.deepEqual(await hostGameplay.own(party2), { kind: "unauthorized" });
     assert.equal((await snapshot(party1, guest))[0].assigned_character_id, null);
     assert.deepEqual(await snapshot(party1, host), []);
     assert.deepEqual(await snapshot(party2, guest), []);
     for (const browser of browserClients) {
       const denied = await browser.rpc("get_dossier_authorization_snapshot", {
+        p_party_id: party1, p_principal_id: guest,
+      });
+      assert.ok(denied.error);
+      assert.equal(denied.data, null);
+    }
+    for (const client of [...browserClients, operator]) {
+      const denied = await client.rpc("get_gameplay_authorization_snapshot", {
         p_party_id: party1, p_principal_id: guest,
       });
       assert.ok(denied.error);
@@ -194,11 +248,23 @@ test("local published versions create pinned lobbies and project only public met
     assert.equal(guestSnapshot.assigned_character_id, "role-1");
     assert.equal(guestSnapshot.mystery_version, "v1");
     assert.equal(guestSnapshot.digest_sha256, first.ref.digestSha256);
+    const guestLobby = await guestGameplay.own(party1);
+    assert.equal(guestLobby.kind, "ok");
+    assert.equal(guestLobby.context.phase, "LOBBY");
+    assert.equal(guestLobby.content.dossier.character.id, "role-1");
+    assert.ok(guestLobby.content.dossier.biography.includes("SENTINEL-DOSSIER-1"));
+    assert.deepEqual(guestLobby.content.items, []);
+    assert.deepEqual(guestLobby.content.objectives, []);
+    excludes(guestLobby.content, [
+      SYNTHETIC_SENTINELS.briefing, SYNTHETIC_SENTINELS.solution, "SENTINEL-DOSSIER-2",
+      "SYNTHETIC-PRIVATE-ROLE-1", "SYNTHETIC-PRIVATE-ROLE-3", "SYNTHETIC-PRIVATE-FUTURE",
+    ]);
     const enrolled = await runtime.rpc("enroll_host_participant", {
       p_host: host, p_party_id: party1, p_display_name: "Playing host",
     });
     assert.equal(enrolled.data[0].outcome, "joined");
     assert.equal((await snapshot(party1, host))[0].assigned_character_id, null);
+    assert.deepEqual(await hostGameplay.own(party1), { kind: "unauthorized" });
     const members = [];
     for (const principal of extraGuests.slice(0, 6)) {
       const result = await runtime.rpc("join_party", {
@@ -232,6 +298,8 @@ test("local published versions create pinned lobbies and project only public met
     });
     assert.equal(removed.data, true);
     assert.deepEqual(await snapshot(party1, guest), []);
+    assert.deepEqual(await guestGameplay.public(party1), { kind: "unauthorized" });
+    assert.deepEqual(await guestGameplay.own(party1), { kind: "unauthorized" });
     const recoveryHash = `\\x${randomBytes(32).toString("hex")}`;
     const bucket = `\\x${randomBytes(32).toString("hex")}`;
     const issued = await runtime.rpc("initiate_participant_recovery", {
@@ -248,6 +316,13 @@ test("local published versions create pinned lobbies and project only public met
     assert.equal(recoveredSnapshot.participant_id, members[0]);
     assert.equal(recoveredSnapshot.assigned_character_id, "role-1");
     assert.equal(recoveredSnapshot.digest_sha256, first.ref.digestSha256);
+    assert.deepEqual(await gameplay(extraGuests[0]).own(party1), { kind: "unauthorized" });
+    const recoveredGameplay = gameplay(recoveryPrincipal);
+    const recoveredLobby = await recoveredGameplay.own(party1);
+    assert.equal(recoveredLobby.kind, "ok");
+    assert.equal(recoveredLobby.context.participantId, members[0]);
+    assert.equal(recoveredLobby.content.dossier.character.id, "role-1");
+    assert.deepEqual(await recoveredGameplay.own(party2), { kind: "unauthorized" });
     const membership = await runtime.rpc("get_guest_membership", { p_principal: recoveryPrincipal });
     assert.equal(membership.data[0].assigned_character_id, "role-1");
     assert.equal(membership.data[0].mystery_version, "v1");
@@ -268,6 +343,12 @@ test("local published versions create pinned lobbies and project only public met
       const version = (await startSnapshot(party1, host))[0].party_version;
       assert.equal(await assign(player, `role-${index + 2}`, version, false), "changed");
     }
+    const playingHostLobby = await hostGameplay.own(party1);
+    assert.equal(playingHostLobby.kind, "ok");
+    assert.equal(playingHostLobby.context.phase, "LOBBY");
+    assert.equal(playingHostLobby.content.dossier.character.id, "role-2");
+    assert.deepEqual(playingHostLobby.content.items, []);
+    assert.deepEqual(playingHostLobby.content.objectives, []);
     const expectedVersion = (await startSnapshot(party1, host))[0].party_version;
     let loads = 0, calls = 0;
     const dependencies = {
@@ -287,11 +368,64 @@ test("local published versions create pinned lobbies and project only public met
     const started = (await startSnapshot(party1, host))[0];
     assert.equal(started.status, "ACT_1");
     assert.equal(started.party_version, expectedVersion + 1);
+    const publicAct = await recoveredGameplay.public(party1);
+    assert.equal(publicAct.kind, "ok");
+    assert.equal(publicAct.context.phase, "ACT_1");
+    assert.equal(publicAct.context.partyVersion, started.party_version);
+    assert.deepEqual(publicAct.content.events.map(({ id }) => id), ["event-1"]);
+    assert.deepEqual(publicAct.content.items.map(({ id }) => id), ["public-item-1"]);
+    excludes(publicAct.content, [
+      SYNTHETIC_SENTINELS.dossier, SYNTHETIC_SENTINELS.briefing, SYNTHETIC_SENTINELS.objective,
+      SYNTHETIC_SENTINELS.solution, "SYNTHETIC-PRIVATE", "placeholder public artifact 2",
+      "Placeholder announcement two",
+    ]);
+    const ownAct = await recoveredGameplay.own(party1);
+    assert.equal(ownAct.kind, "ok");
+    assert.equal(ownAct.context.characterId, "role-1");
+    assert.deepEqual(ownAct.content.items.map(({ id }) => id), ["own-act-1"]);
+    assert.equal(ownAct.content.items[0].text, "SYNTHETIC-PRIVATE-ROLE-1");
+    assert.deepEqual(ownAct.content.objectives.map(({ id }) => id), ["objective-1"]);
+    excludes(ownAct.content, [
+      SYNTHETIC_SENTINELS.briefing, SYNTHETIC_SENTINELS.solution, "SENTINEL-DOSSIER-2",
+      "SENTINEL-OBJECTIVE-2", "SYNTHETIC-PRIVATE-ROLE-3", "SYNTHETIC-PRIVATE-FUTURE",
+    ]);
+    const playingHost = await hostGameplay.own(party1);
+    assert.equal(playingHost.kind, "ok");
+    assert.equal(playingHost.context.isHost, true);
+    assert.equal(playingHost.content.dossier.character.id, "role-2");
+    excludes(playingHost.content, ["SENTINEL-DOSSIER-1", SYNTHETIC_SENTINELS.briefing, SYNTHETIC_SENTINELS.solution]);
+    const murderer = await gameplay(extraGuests[1]).own(party1);
+    assert.equal(murderer.kind, "ok");
+    assert.equal(murderer.content.dossier.character.id, "role-3");
+    assert.equal(murderer.content.briefing.guiltNotice, one.murdererBriefing.guiltNotice);
+    assert.deepEqual(murderer.content.items.map(({ id }) => id), ["other-act-1"]);
+    excludes(murderer.content, ["SYNTHETIC-PRIVATE-ROLE-1", "SYNTHETIC-PRIVATE-FUTURE", SYNTHETIC_SENTINELS.solution]);
+    assert.deepEqual((await hostGameplay.public(party2)).content, { events: [], items: [] });
+    assert.deepEqual(await recoveredGameplay.public(party2), { kind: "unauthorized" });
     assert.deepEqual(await startGame(party1, expectedVersion, true, {
       ...dependencies, load: async () => { throw Error("Storage unavailable"); },
     }), { kind: "already_started", version: started.party_version, phaseStartedAt: started.phase_started_at });
     assert.equal(loads, 1);
     assert.equal(calls, 2);
+    const actRecoveryHash = `\\x${randomBytes(32).toString("hex")}`;
+    const actRecoveryBucket = `\\x${randomBytes(32).toString("hex")}`;
+    const actIssued = await runtime.rpc("initiate_participant_recovery", {
+      p_host: host, p_party_id: party1, p_participant_id: members[0],
+      p_verifier_hash: actRecoveryHash, p_rate_bucket_hash: actRecoveryBucket,
+    });
+    assert.equal(actIssued.error, null);
+    assert.equal(actIssued.data, true);
+    const actRecovered = await runtime.rpc("redeem_participant_recovery", {
+      p_new_principal: actRecoveryPrincipal, p_verifier_hash: actRecoveryHash,
+      p_rate_bucket_hash: actRecoveryBucket,
+    });
+    assert.equal(actRecovered.error, null);
+    assert.equal(actRecovered.data[0].outcome, "recovered");
+    assert.deepEqual(await recoveredGameplay.own(party1), { kind: "unauthorized" });
+    const rebound = await gameplay(actRecoveryPrincipal).own(party1);
+    assert.equal(rebound.kind, "ok");
+    assert.equal(rebound.context.participantId, members[0]);
+    assert.deepEqual(rebound.content, ownAct.content);
   } finally {
     psql("UPDATE private_mystery.active_version SET mystery_id=NULL,version=NULL,schema_version=NULL,digest_sha256=NULL WHERE singleton");
   }

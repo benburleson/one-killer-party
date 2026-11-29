@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ACT_1, ACT_2, ACT_3 } from "../game/phases.ts";
 import { isCanonicalText } from "./canonical-json.ts";
 import { isCanonicalId, isCanonicalVersion, isSha256Digest } from "./ids.ts";
 import type { ContentIssueCode } from "./issues.ts";
@@ -47,7 +48,7 @@ const shortText = text(CONTENT_LIMITS.shortText);
 const longText = text(CONTENT_LIMITS.longText);
 
 /** Phases in which authored content can be released. `LOBBY` is deliberately not one of them. */
-export const RELEASE_PHASES = Object.freeze(["ACT_1", "ACT_2", "ACT_3"] as const);
+export const RELEASE_PHASES = Object.freeze([ACT_1, ACT_2, ACT_3] as const);
 const releasePhase = z.enum(RELEASE_PHASES);
 
 const publicCharacter = z.strictObject({
@@ -79,7 +80,7 @@ const startingDossier = z.strictObject({
 /** Murderer-only truth, released at ACT_1 and never earlier (D-028). */
 const murdererBriefing = z.strictObject({
   characterId: id,
-  releasePhase: z.literal("ACT_1"),
+  releasePhase: z.literal(ACT_1),
   guiltNotice: longText,
   motive: longText,
   method: longText,

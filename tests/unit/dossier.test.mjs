@@ -8,14 +8,16 @@ const partyId = "10000000-0000-4000-8000-000000000001";
 const principalId = "10000000-0000-4000-8000-000000000002";
 const sessionId = "10000000-0000-4000-8000-000000000003";
 const participantId = "10000000-0000-4000-8000-000000000004";
+const hostId = "10000000-0000-4000-8000-000000000005";
 const pin = { mysteryId: "synthetic-mystery", version: "1.0.0-test.1", schemaVersion: 1, digestSha256: "a".repeat(64) };
 const row = () => ({
   party_id: partyId, principal_id: principalId, participant_id: participantId,
   assigned_character_id: "role-3", status: "LOBBY", party_version: 12,
+  host_principal_id: hostId, phase_started_at: null,
   mystery_id: pin.mysteryId, mystery_version: pin.version,
   schema_version: pin.schemaVersion, digest_sha256: pin.digestSha256,
 });
-const identity = () => ({ principalId, sessionId });
+const identity = () => ({ principalId, sessionId, isHost: false });
 const dependencies = (overrides = {}) => ({
   identity: async () => identity(),
   snapshot: async () => [row()],
@@ -58,7 +60,7 @@ test("denies invalid inputs, authentication, snapshots and loader errors before 
     [], [row(), row()], null, [null], [{ ...row(), party_id: participantId }],
     [{ ...row(), principal_id: participantId }], [{ ...row(), participant_id: "bad" }],
     [{ ...row(), assigned_character_id: null }], [{ ...row(), assigned_character_id: "bad id" }],
-    [{ ...row(), status: "ACT_1" }], [{ ...row(), party_version: -1 }],
+    [{ ...row(), status: "ACT_1", phase_started_at: null }], [{ ...row(), party_version: -1 }],
     [{ ...row(), party_version: 1.5 }], [{ ...row(), schema_version: null }],
     [{ ...row(), digest_sha256: null }],
   ];
@@ -84,6 +86,14 @@ test("uses the immutable party pin, not active state", async () => {
   }));
   assert.deepEqual(actualPin, pin);
   assert.ok(result);
+});
+
+test("starting dossier remains unchanged in ACT_1", async () => {
+  const lobby = await getOwnDossier(partyId, dependencies());
+  const act = await getOwnDossier(partyId, dependencies({
+    snapshot: async () => [{ ...row(), status: "ACT_1", phase_started_at: "2026-01-01T00:00:00Z" }],
+  }));
+  assert.deepEqual(act, lobby);
 });
 
 test("canonicalizes a valid uppercase party UUID before both snapshot reads", async () => {
@@ -136,13 +146,15 @@ test("deferred loading fails closed on authorization and pin races", async () =>
     { name: "removal", after: null },
     { name: "recovery", after: { ...row(), principal_id: participantId } },
     { name: "participant replacement", after: { ...row(), participant_id: sessionId } },
-    { name: "phase", after: { ...row(), status: "ACT_1" } },
+    { name: "phase", after: { ...row(), status: "ACT_1", phase_started_at: "2026-01-01T00:00:00Z" } },
+    { name: "host", after: { ...row(), host_principal_id: sessionId } },
     { name: "version", after: { ...row(), party_version: 13 } },
     ...["mystery_id", "mystery_version", "schema_version", "digest_sha256"].map((key) => ({
       name: key, after: { ...row(), [key]: key === "schema_version" ? 2 : key === "digest_sha256" ? "b".repeat(64) : "changed" },
     })),
-    { name: "principal", afterIdentity: { principalId: participantId, sessionId } },
-    { name: "session", afterIdentity: { principalId, sessionId: participantId } },
+    { name: "principal", afterIdentity: { principalId: participantId, sessionId, isHost: false } },
+    { name: "session", afterIdentity: { principalId, sessionId: participantId, isHost: false } },
+    { name: "verified host status", afterIdentity: { principalId, sessionId, isHost: true } },
     { name: "session lost", afterIdentity: null },
     { name: "lookup failure", lookupError: true },
   ];

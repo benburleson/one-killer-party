@@ -10,7 +10,9 @@ const serverOnly = (text) => /^import "server-only";$/m.test(text);
 const named = (pattern) => sources.filter(({ text }) => pattern.test(text)).map(({ name }) => name).sort();
 
 test("the service-role key is read only by server-only modules and one database client", () => {
-  assert.deepEqual(named(/SUPABASE_SERVICE_ROLE_KEY/), ["lib/lobby/service.ts", "lib/supabase/service-client.ts"]);
+  assert.deepEqual(named(/SUPABASE_SERVICE_ROLE_KEY/), [
+    "lib/lobby/service.ts", "lib/mystery-content/gameplay.ts", "lib/supabase/service-client.ts",
+  ]);
   assert.deepEqual(named(/from "@supabase\/supabase-js"/).filter((name) =>
     /\bcreateClient\b/.test(sources.find((source) => source.name === name).text)), ["lib/supabase/service-client.ts"]);
   for (const { name, text } of sources) {

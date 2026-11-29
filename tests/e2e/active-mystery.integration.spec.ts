@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { startGame } from "../../src/lib/game/start-core.ts";
 import { publishMysteryDefinition, type PublicationBinding } from "../../src/lib/mystery-content/publication.ts";
-import { PRIVATE_BUCKET, loadTrustedPublicMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
+import { PRIVATE_BUCKET, loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
 import { EIGHT_ROLE_PROTOTYPE_RULES } from "../../src/lib/mystery-content/validate.ts";
 import { SYNTHETIC_SENTINELS, syntheticMysteryPackage } from "../unit/fixtures/synthetic-mystery-package.mjs";
 import { configureTurnstile, signIn, verifiedSubmit } from "./local-auth";
@@ -40,7 +41,7 @@ function operatorToken(secret: string) {
   return `${unsigned}.${createHmac("sha256", secret).update(unsigned).digest("base64url")}`;
 }
 
-async function publishSyntheticPackage() {
+async function publishSyntheticPackage(gameplay = false) {
   const status = localStatus();
   const operator = createClient(status.API_URL, status.ANON_KEY, {
     ...noAuthSession,
@@ -51,6 +52,25 @@ async function publishSyntheticPackage() {
   packageDefinition.mysteryId = `synthetic-e2e-${randomUUID().replaceAll("-", "")}`;
   packageDefinition.version = "v1";
   packageDefinition.title = "Synthetic Published Lobby";
+  if (gameplay) {
+    packageDefinition.items.slice(0, 3).forEach((item, index) => {
+      item.text = `Synthetic public artifact ${index + 1}.`;
+    });
+    packageDefinition.objectives = packageDefinition.characters.map(({ id }, index) => ({
+      id: `objective-${index + 1}`,
+      characterId: id,
+      releasePhase: "ACT_1",
+      description: `${SYNTHETIC_SENTINELS.objective}-${index + 1}`,
+    }));
+    packageDefinition.items.push(
+      { ...packageDefinition.items[3], id: "own-act-1", releasePhase: "ACT_1",
+        audience: { kind: "CHARACTER", characterId: "role-1" }, text: "PRIVATE-OWN-ACT-1" },
+      { ...packageDefinition.items[3], id: "other-act-1", releasePhase: "ACT_1",
+        audience: { kind: "CHARACTER", characterId: "role-3" }, text: "PRIVATE-OTHER-ACT-1" },
+      { ...packageDefinition.items[3], id: "own-future", releasePhase: "ACT_2",
+        audience: { kind: "CHARACTER", characterId: "role-1" }, text: "PRIVATE-OWN-FUTURE" },
+    );
+  }
   const metadata = {
     provenance: "synthetic:e2e",
     approvedBy: "local-test-operator",
@@ -129,7 +149,7 @@ async function publishSyntheticPackage() {
   if (!published.ok) throw new Error("Synthetic publication failed");
   const publicPackage = await loadTrustedPublicMystery(published.ref, store);
   if (!publicPackage.ok) throw new Error("Synthetic public package verification failed");
-  return { ref: published.ref, publicPackage: publicPackage.projection };
+  return { ref: published.ref, publicPackage: publicPackage.projection, runtime, store, packageDefinition };
 }
 
 function activateLocal(ref: {
@@ -166,15 +186,16 @@ function watchPublicResponses(page: Page) {
   const observed = { html: false, rsc: false, javascript: false };
   page.on("response", (response) => {
     const url = new URL(response.url());
-    // Dossiers are deliberately fetched on demand and are not public surfaces.
-    if (/^\/api\/lobby\/[^/]+\/dossier$/.test(url.pathname)) return;
+    // Deliberately requested own-character content is not a public surface.
+    if (/^\/api\/lobby\/[^/]+\/(?:dossier|own-content)$/.test(url.pathname)) return;
     const type = response.request().resourceType();
     const contentType = response.headers()["content-type"] ?? "";
     if (type === "script") observed.javascript = true;
     if (contentType.includes("text/x-component")) observed.rsc = true;
     if (contentType.includes("text/html")) observed.html = true;
-    if (type === "script" || contentType.includes("text/x-component") ||
-        contentType.includes("text/html") || url.pathname.endsWith("/sync")) {
+    if (type === "script" || contentType.startsWith("text/") || contentType.includes("json") ||
+        url.pathname.endsWith("/sync") ||
+        /^\/api\/lobby\/[^/]+\/public-content$/.test(url.pathname)) {
       pending.push(response.body().then((body) => body.toString("utf8")).catch(() => ""));
     }
   });
@@ -184,7 +205,7 @@ function watchPublicResponses(page: Page) {
     expect(observed.html).toBe(true);
     expect(observed.rsc).toBe(true);
     expect(observed.javascript).toBe(true);
-    for (const sentinel of Object.values(SYNTHETIC_SENTINELS)) {
+    for (const sentinel of [...Object.values(SYNTHETIC_SENTINELS), "PRIVATE-OWN", "PRIVATE-OTHER"]) {
       expect(serialized).not.toContain(sentinel);
     }
   };
@@ -383,6 +404,177 @@ function expectedDossier(index: number) {
     },
   };
 }
+
+async function gameplayPost(page: Page, partyPath: string, endpoint: "public-content" | "own-content") {
+  const partyId = partyPath.split("/").pop();
+  return page.evaluate(async ({ partyId, endpoint }) => {
+    const response = await fetch(`/api/lobby/${partyId}/${endpoint}`, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    return { status: response.status, cache: response.headers.get("cache-control"), body: await response.json() };
+  }, { partyId, endpoint });
+}
+
+test("gameplay content is phase-gated and principal-scoped in the browser", async ({ browser }, testInfo) => {
+  test.setTimeout(300_000);
+  const { ref, publicPackage, runtime, store, packageDefinition } = await publishSyntheticPackage(true);
+  const mobile = testInfo.project.name === "integration-mobile";
+  const contexts: BrowserContext[] = [];
+  const hostContext = await testContext(browser, mobile);
+  contexts.push(hostContext);
+  const hostPage = await hostContext.newPage();
+  const assertHostNoPrivate = watchPublicResponses(hostPage);
+  const check = async (page: Page, path: string, endpoint: "public-content" | "own-content", status = 200) => {
+    const result = await gameplayPost(page, path, endpoint);
+    expect(result.status).toBe(status);
+    expect(result.cache).toContain("no-store");
+    if (status !== 200) expect(result.body).toEqual({ error: "Content unavailable" });
+    return result.body;
+  };
+  try {
+    await signIn(hostPage);
+    activateLocal(ref);
+    const party = await createParty(hostPage, "Synthetic Published Lobby");
+    const anonymous = await testContext(browser, mobile);
+    contexts.push(anonymous);
+    const anonymousPage = await anonymous.newPage();
+    await anonymousPage.goto("/");
+    await check(anonymousPage, party.partyPath, "public-content", 404);
+    await check(anonymousPage, party.partyPath, "own-content", 404);
+    await check(hostPage, party.partyPath, "own-content", 404);
+
+    const guests = [];
+    for (let index = 0; index < 7; index++) {
+      const guest = await joinAsGuest(browser, party.code, `Gameplay Guest ${index + 1}`, mobile);
+      contexts.push(guest.context);
+      guests.push(guest);
+    }
+    await check(guests[0].page, party.partyPath, "own-content", 404);
+    const lobbyPublic = await check(hostPage, party.partyPath, "public-content");
+    expect(lobbyPublic.context.phase).toBe("LOBBY");
+    expect(lobbyPublic.content).toEqual({ events: [], items: [] });
+    expect((await check(guests[0].page, party.partyPath, "public-content")).content).toEqual(lobbyPublic.content);
+
+    await expect(hostPage.getByRole("heading", { name: "Players (7/8)" })).toBeVisible({ timeout: 15_000 });
+    await hostPage.getByLabel("Player display name").fill("Gameplay Host");
+    await hostPage.getByRole("button", { name: "Join as a player" }).click();
+    await expect(hostPage.getByText("You are enrolled as a player.")).toBeVisible();
+    await expect(hostPage.getByRole("heading", { name: "Players (8/8)" })).toBeVisible({ timeout: 15_000 });
+    const participantList = hostPage.getByRole("list").filter({
+      has: hostPage.getByRole("button", { name: "Save assignment" }),
+    });
+    const names = ["Gameplay Guest 1", "Gameplay Guest 2", "Gameplay Host (host)",
+      "Gameplay Guest 3", "Gameplay Guest 4", "Gameplay Guest 5", "Gameplay Guest 6", "Gameplay Guest 7"];
+    for (const [index, name] of names.entries()) {
+      const row = participantList.getByRole("listitem").filter({ has: hostPage.getByText(name, { exact: true }) });
+      await row.getByLabel("Assigned public character").selectOption(publicPackage.characters[index].id);
+      await row.getByRole("button", { name: "Save assignment" }).click();
+      await expect(row.getByRole("status")).toContainText("Character assignment updated.");
+    }
+
+    const guestLobbyOwn = await check(guests[0].page, party.partyPath, "own-content");
+    const hostLobbyOwn = await check(hostPage, party.partyPath, "own-content");
+    expect(guestLobbyOwn.content).toEqual({ ...expectedDossier(0), items: [], objectives: [] });
+    expect(hostLobbyOwn.content).toEqual({ ...expectedDossier(2), items: [], objectives: [] });
+    expect(await dossier(guests[0].page, party.partyPath)).toEqual({ status: 200, body: expectedDossier(0) });
+    expect(await dossier(hostPage, party.partyPath)).toEqual({ status: 200, body: expectedDossier(2) });
+
+    const before = await check(hostPage, party.partyPath, "public-content");
+    const principalId = before.context.principalId as string;
+    expect(principalId).toMatch(/^[0-9a-f-]{36}$/i);
+    const sessionId = execFileSync("docker", [
+      "exec", "supabase_db_one-killer-party", "psql", "-X", "-At", "-v", "ON_ERROR_STOP=1",
+      "-U", "postgres", "-d", "postgres", "-c",
+      `SELECT id FROM auth.sessions WHERE user_id = '${principalId}' ORDER BY created_at DESC LIMIT 1`,
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/i);
+    const identity = { principalId, sessionId };
+    expect(before.context).not.toHaveProperty("sessionId");
+    const snapshot = async (id: string, host: string) => {
+      const { data, error } = await runtime.rpc("get_game_start_snapshot", { p_party_id: id, p_host: host });
+      if (error) throw new Error("Start snapshot unavailable");
+      return data;
+    };
+    const started = await startGame(before.context.partyId, before.context.partyVersion, true, {
+      identity: async () => identity,
+      snapshot,
+      load: (pin) => loadTrustedPublishedMystery(pin, store),
+      async start(args) {
+        const { data, error } = await runtime.rpc("start_party_act_1", args);
+        if (error) throw new Error("Start command unavailable");
+        return data;
+      },
+    });
+    expect(started.kind).toBe("started");
+    const postStartPoll = guests[0].page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/join/sync", { timeout: 15_000 });
+    const hostPublic = await check(hostPage, party.partyPath, "public-content");
+    const guestPublic = await check(guests[0].page, party.partyPath, "public-content");
+    await postStartPoll;
+    expect(hostPublic.context.phase).toBe("ACT_1");
+    expect(guestPublic.context.phase).toBe("ACT_1");
+    expect(hostPublic.content).toEqual({
+      events: [packageDefinition.publicEvents[0]],
+      items: [{
+        id: "public-item-1", releasePhase: "ACT_1", kind: "EVIDENCE",
+        text: packageDefinition.items[0].text,
+      }],
+    });
+    expect(guestPublic.content).toEqual(hostPublic.content);
+    const publicText = JSON.stringify(hostPublic.content);
+    for (const sentinel of [SYNTHETIC_SENTINELS.dossier, SYNTHETIC_SENTINELS.briefing,
+      SYNTHETIC_SENTINELS.objective, SYNTHETIC_SENTINELS.solution, "PRIVATE-OWN", "PRIVATE-OTHER"]) {
+      expect(publicText).not.toContain(sentinel);
+    }
+    const guestOwn = await check(guests[0].page, party.partyPath, "own-content");
+    const hostOwn = await check(hostPage, party.partyPath, "own-content");
+    const secondGuestOwn = await check(guests[1].page, party.partyPath, "own-content");
+    expect(guestOwn.content).toEqual({
+      ...expectedDossier(0),
+      items: [{ id: "own-act-1", releasePhase: "ACT_1", kind: "PERSONAL_KNOWLEDGE", text: "PRIVATE-OWN-ACT-1" }],
+      objectives: [{ id: "objective-1", description: `${SYNTHETIC_SENTINELS.objective}-1` }],
+    });
+    expect(hostOwn.content).toEqual({
+      ...expectedDossier(2),
+      items: [{ id: "other-act-1", releasePhase: "ACT_1", kind: "PERSONAL_KNOWLEDGE", text: "PRIVATE-OTHER-ACT-1" }],
+      objectives: [{ id: "objective-3", description: `${SYNTHETIC_SENTINELS.objective}-3` }],
+      briefing: {
+        guiltNotice: packageDefinition.murdererBriefing.guiltNotice,
+        motive: packageDefinition.murdererBriefing.motive,
+        method: packageDefinition.murdererBriefing.method,
+        timeline: packageDefinition.murdererBriefing.timeline,
+        coverStory: packageDefinition.murdererBriefing.coverStory,
+      },
+    });
+    expect(secondGuestOwn.content).toEqual({
+      ...expectedDossier(1), items: [],
+      objectives: [{ id: "objective-2", description: `${SYNTHETIC_SENTINELS.objective}-2` }],
+    });
+    expect(await dossier(guests[0].page, party.partyPath)).toEqual({ status: 200, body: expectedDossier(0) });
+    expect(await dossier(hostPage, party.partyPath)).toEqual({ status: 200, body: expectedDossier(2) });
+    await check(anonymousPage, party.partyPath, "public-content", 404);
+    await check(anonymousPage, party.partyPath, "own-content", 404);
+    for (const endpoint of ["public-content", "own-content"]) {
+      const foreign = await hostPage.request.post(`/api/lobby/${before.context.partyId}/${endpoint}`, {
+        headers: { origin: "https://foreign.example" },
+      });
+      expect(foreign.status()).toBe(403);
+      expect(foreign.headers()["cache-control"]).toContain("no-store");
+      expect(await foreign.json()).toEqual({ error: "Content unavailable" });
+    }
+    await assertHostNoPrivate(await hostPage.content());
+    await guests[0].assertNoPrivate(await guests[0].page.content());
+  } finally {
+    execFileSync("docker", [
+      "exec", "supabase_db_one-killer-party", "psql", "-X", "-v", "ON_ERROR_STOP=1",
+      "-U", "postgres", "-d", "postgres", "-c",
+      "UPDATE private_mystery.active_version SET mystery_id=NULL,version=NULL,schema_version=NULL,digest_sha256=NULL WHERE singleton",
+    ], { stdio: ["ignore", "ignore", "ignore"] });
+    for (const context of contexts) await context.close().catch(() => {});
+  }
+});
 
 test("My Character is on demand, principal-scoped, and invalidated by lobby changes", async ({ browser }, testInfo) => {
   const { ref, publicPackage } = await publishSyntheticPackage();

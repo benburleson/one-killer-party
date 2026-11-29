@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { LOBBY } from "../game/phases.ts";
 
 const recoveryTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
@@ -34,7 +35,7 @@ export function coherentGuestRevision(before: unknown, after: unknown, membershi
   if (fields.some((field) => first[field] !== last[field]) ||
       first.principal_id !== principal || first.party_id !== member.party_id ||
       first.participant_id !== member.participant_id || first.assigned_character_id !== member.assigned_character_id ||
-      first.status !== "LOBBY" || first.status !== member.status ||
+      first.status !== LOBBY || first.status !== member.status ||
       first.mystery_id !== member.mystery_id || first.mystery_version !== member.mystery_version ||
       first.schema_version !== pin.schemaVersion || first.digest_sha256 !== pin.digestSha256 ||
       !Number.isSafeInteger(first.party_version) || (first.party_version as number) < 0) return null;

@@ -1,4 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
+import { LOBBY } from "../game/phases.ts";
 import { publishedVersionRefSchema, type PublishedVersionRef } from "../mystery-content/schema.ts";
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -105,7 +106,7 @@ export type IssueResult = { kind: "issued"; partyId: string; code: string } |
 function party(row: unknown, includeMystery = false): Party | null {
   if (!row || typeof row !== "object") return null;
   const r = row as Record<string, unknown>;
-  if (!validPartyId(r.party_id) || r.status !== "LOBBY" ||
+  if (!validPartyId(r.party_id) || r.status !== LOBBY ||
       typeof r.version !== "number" || !Number.isSafeInteger(r.version) || r.version < 0 ||
       (includeMystery && typeof r.mystery_id !== "string")) return null;
   return {

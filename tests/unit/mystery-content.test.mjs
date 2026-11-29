@@ -505,7 +505,8 @@ test("the content module is pure and only wired into trusted server code", () =>
   const files = ["canonical-json.ts", "ids.ts", "integrity.ts", "issues.ts", "schema.ts", "validate.ts"];
   const imports = files.flatMap((name) =>
     [...readFileSync(new URL(name, moduleUrl), "utf8").matchAll(/^import [^;]*?from "([^"]+)";$/gms)].map(([, target]) => target));
-  assert.deepEqual([...new Set(imports.filter((target) => !target.startsWith("./")))].sort(), ["node:crypto", "zod"]);
+  assert.deepEqual([...new Set(imports.filter((target) => !target.startsWith("./")))].sort(),
+    ["../game/phases.ts", "node:crypto", "zod"]);
   for (const name of files) {
     const source = readFileSync(new URL(name, moduleUrl), "utf8");
     assert.doesNotMatch(source, /"use client"|process\.env|console\.|\bfetch\(|node:fs|supabase|next\//i, name);
@@ -517,7 +518,8 @@ test("the content module is pure and only wired into trusted server code", () =>
     .filter((name) => /\.tsx?$/.test(name) && !name.startsWith("lib/mystery-content/"))
     .filter((name) => /mystery-content/.test(readFileSync(new URL(name, srcUrl), "utf8")));
   assert.deepEqual(importers.sort(), [
-    "app/api/lobby/[partyId]/dossier/route.ts", "lib/game/start-core.ts", "lib/game/start.ts",
+    "app/api/lobby/[partyId]/dossier/route.ts", "app/api/lobby/[partyId]/own-content/route.ts",
+    "app/api/lobby/[partyId]/public-content/route.ts", "lib/game/start-core.ts", "lib/game/start.ts",
     "lib/host/core.ts", "lib/host/service.ts", "lib/lobby/service.ts",
   ]);
   for (const name of importers) {
