@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { invalidatePrivateUI, MyCharacter } from "./my-character";
 import { hostVersionMatches, syncIdentityChanged } from "./dossier-client";
+import { StartReadiness } from "./host/start-readiness";
+import { HostGameplay } from "./host/host-gameplay";
 
 const INTERVAL = 5000;
 const MAX_INTERVAL = 30000;
@@ -116,35 +118,47 @@ export function useLobbySync(
   return { reconnecting, refresh };
 }
 
-export function HostLobbySync({ partyId, version, participantId, characterId, dossierAvailable }: {
+export function HostLobbySync({ partyId, version, participantId, characterId, dossierAvailable, phase, phaseStartedAt, readiness }: {
   partyId: string; version: number; participantId: string | null; characterId: string | null; dossierAvailable: boolean;
+  phase: "LOBBY" | "ACT_1"; phaseStartedAt: string | null;
+  readiness: "ready" | "incomplete" | "unavailable" | "already_started" | "stale" | null;
 }) {
   const router = useRouter();
   const [validatedVersion, setValidatedVersion] = useState<number | null>(null);
   const [reconciliation, setReconciliation] = useState(0);
+  const [context, setContext] = useState<string | null>(null);
   const { reconnecting } = useLobbySync(
     `/host/${partyId}/sync`,
     (data) => {
       if (!data || typeof data !== "object" || !("version" in data) ||
-          !Number.isSafeInteger(data.version) || (data.version as number) < 0) {
+          !Number.isSafeInteger(data.version) || (data.version as number) < 0 ||
+          !("status" in data) || !("phaseStartedAt" in data) ||
+          !("context" in data) || typeof data.context !== "string") {
         throw new Error("Invalid lobby snapshot");
       }
-      if (!hostVersionMatches(version, data.version as number)) {
+      if (!hostVersionMatches(version, data.version as number) ||
+          data.status !== phase || data.phaseStartedAt !== phaseStartedAt) {
         invalidatePrivateUI(true);
         setValidatedVersion(null);
+        setContext(null);
         router.refresh();
       } else {
+        setContext(data.context);
         setValidatedVersion(version);
         setReconciliation((value) => value + 1);
       }
     },
     () => router.refresh(),
-    () => setValidatedVersion(null),
+    () => { setValidatedVersion(null); setContext(null); },
   );
   return <>
     {reconnecting && <p role="status" className="mt-2 text-sm">Reconnecting to the lobby…</p>}
-    {participantId && <MyCharacter partyId={partyId} participantId={participantId} characterId={characterId}
+    {readiness && <StartReadiness key={version} readiness={readiness} validated={validatedVersion === version} />}
+    {phase === "LOBBY" && participantId && <MyCharacter partyId={partyId} participantId={participantId} characterId={characterId}
       available={dossierAvailable} validated={validatedVersion === version} contextVersion={version}
       reconciliation={reconciliation} />}
+    {phase === "ACT_1" && <HostGameplay partyId={partyId} version={version}
+      participantId={participantId} characterId={characterId} phaseStartedAt={phaseStartedAt}
+      context={validatedVersion === version ? context : null} />}
   </>;
 }

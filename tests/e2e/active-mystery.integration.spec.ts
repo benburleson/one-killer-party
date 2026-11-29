@@ -564,6 +564,31 @@ test("gameplay content is phase-gated and principal-scoped in the browser", asyn
       expect(foreign.headers()["cache-control"]).toContain("no-store");
       expect(await foreign.json()).toEqual({ error: "Content unavailable" });
     }
+
+    await hostPage.goto("/host");
+    const otherParty = await createParty(hostPage, "Synthetic Published Lobby");
+    const recoveredGuest = await joinAsGuest(browser, otherParty.code, "Another lobby guest", mobile);
+    contexts.push(recoveredGuest.context);
+    await hostPage.goto(party.partyPath);
+    const recoveryRow = hostPage.getByRole("listitem").filter({
+      has: hostPage.getByText("Gameplay Guest 1", { exact: true }),
+    });
+    await recoveryRow.getByLabel("I have deliberately confirmed this guest’s identity out of band.").check();
+    await recoveryRow.getByRole("button", { name: "Start guest recovery" }).click();
+    const credential = await recoveryRow.getByTestId("recovery-credential").textContent();
+    if (!credential) throw new Error("Recovery credential unavailable");
+    const recoveredPage = recoveredGuest.page;
+    await recoveredPage.getByRole("button", { name: "Lost access to your guest session? Recover it" }).click();
+    await recoveredPage.getByLabel("Recovery credential").fill(credential);
+    await verifiedSubmit(recoveredPage, "Recover membership");
+    await expect(recoveredPage.getByText("Recovery completed. The game has started; this page does not yet show the active game. Ask your host for help with next steps.")).toBeVisible();
+    await expect(recoveredPage.getByText("Your display name: Another lobby guest")).toBeVisible();
+    const rebound = await check(recoveredPage, party.partyPath, "own-content");
+    expect(rebound.context.participantId).toBe(guestOwn.context.participantId);
+    expect(rebound.content).toEqual(guestOwn.content);
+    await check(guests[0].page, party.partyPath, "own-content", 404);
+    await check(guests[0].page, party.partyPath, "public-content", 404);
+
     await assertHostNoPrivate(await hostPage.content());
     await guests[0].assertNoPrivate(await guests[0].page.content());
   } finally {

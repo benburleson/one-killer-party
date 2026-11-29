@@ -5,10 +5,11 @@ import { isAuthApiError, isAuthSessionMissingError } from "@supabase/supabase-js
 import { LOBBY } from "@/lib/game/phases";
 import { authClient, currentUserId } from "@/lib/host/auth";
 import { validPartyId, verifiedEmailHost, verifier } from "@/lib/host/core";
+import { readHostRoster } from "@/lib/host/read-core";
 import { serviceRoleClient } from "@/lib/supabase/service-client";
 import { publishedVersionRefSchema } from "@/lib/mystery-content/schema";
 import { loadPublishedPublicMystery } from "@/lib/mystery-content/trusted-loader";
-import { coherentGuestRevision, committedGuestResult, generateRecoveryToken, recoveryTokenVerifier, validRecoveryToken } from "./core";
+import { coherentGuestRevision, committedGuestResult, committedRecoveryResult, generateRecoveryToken, recoveryTokenVerifier, validRecoveryToken } from "./core";
 import {
   BLACKWOOD_PUBLIC_CHARACTERS,
   isBlackwoodPackage,
@@ -182,59 +183,22 @@ export function lobbyService() {
       if ((await signedInUser())?.id !== principal) throw new Error("Lobby command unavailable");
       return guestMemberships(principal);
     },
-    /** One authorized read of the party and its roster for the verified host. */
-    async hostRoster(host: string, partyId: string): Promise<{
-      partyId: string;
-      status: typeof LOBBY;
-      mysteryId: string;
-      title: string;
-      characters: readonly PublicCharacter[];
-      dossierAvailable: boolean;
-      participants: HostParticipant[];
-      version: number;
-    }> {
-      if (!validPartyId(partyId) || await currentUserId() !== host) throw new Error("Lobby command unavailable");
-      const partyData = await call("get_host_party", { p_host: host, p_party_id: partyId });
-      if (!Array.isArray(partyData) || partyData.length !== 1) throw new Error("Lobby command unavailable");
-      const party = partyData[0] as Row;
-      if (party.party_id !== partyId || party.status !== LOBBY ||
-          !Number.isSafeInteger(party.version)) {
-        throw new Error("Lobby command unavailable");
-      }
-      const catalog = await publicCatalog(host, partyId, party);
-      const data = await call("list_host_participants", { p_host: host, p_party_id: partyId });
-      if (!Array.isArray(data)) throw new Error("Lobby command unavailable");
-      let rosterVersion = party.version as number;
-      const participants = data.map((item: unknown, index: number) => {
-        if (!item || typeof item !== "object") throw new Error("Lobby command unavailable");
-        const row = item as Row;
-        const characterId = row.assigned_character_id;
-        const assignedCharacter = characterId === null ? null : catalog.characters.find((character) => character.id === characterId);
-        if (!validPartyId(row.participant_id) || typeof row.display_name !== "string" ||
-            (characterId !== null && !assignedCharacter) ||
-            !Number.isSafeInteger(row.party_version) ||
-            (index > 0 && row.party_version !== rosterVersion)) {
-          throw new Error("Lobby command unavailable");
-        }
-        rosterVersion = row.party_version as number;
-        return {
-          participantId: row.participant_id as string,
-          displayName: row.display_name,
-          isHost: row.principal_id === host,
-          assignedCharacterId: assignedCharacter?.id ?? null,
-          assignedCharacter: assignedCharacter ?? null,
-        };
+    /** Owner-only operational projection; no private package data is returned. */
+    async hostRoster(host: string, partyId: string) {
+      return readHostRoster(host, partyId, {
+        identity: syncUser,
+        snapshot: (owner, id) => call("get_game_start_snapshot", { p_host: owner, p_party_id: id }),
+        roster: (owner, id) => call("list_host_participants", { p_host: owner, p_party_id: id }),
+        catalog: async (pin, mysteryId, mysteryVersion) => {
+          if (!pin && isBlackwoodPackage(mysteryId, mysteryVersion)) {
+            return { title: "Blackwood Affair", characters: BLACKWOOD_PUBLIC_CHARACTERS, dossierAvailable: false };
+          }
+          if (!pin) throw new Error("Lobby command unavailable");
+          const loaded = await loadPublishedPublicMystery(pin);
+          if (!loaded.ok) throw new Error("Lobby command unavailable");
+          return { ...loaded.projection, dossierAvailable: true };
+        },
       });
-      return {
-        partyId,
-        status: LOBBY,
-        mysteryId: party.mystery_id as string,
-        title: catalog.title,
-        characters: catalog.characters,
-        dossierAvailable: catalog.dossierAvailable,
-        participants,
-        version: rosterVersion,
-      };
     },
     async assignCharacter(
       host: string,
@@ -307,11 +271,15 @@ export function lobbyService() {
       if (!Array.isArray(data) || data.length !== 1) return null;
       const row = data[0] as Row;
       if (row.outcome !== "recovered") return null;
-      return committedGuestResult("recovered", async () => {
-        if (!validPartyId(row.party_id) || !validPartyId(row.participant_id)) return null;
-        return (await guestMemberships(principal)).find((item) =>
-          item.partyId === row.party_id && item.participantId === row.participant_id) ?? null;
-      });
+      if (!validPartyId(row.party_id) || !validPartyId(row.participant_id)) {
+        return { outcome: "recovered" as const, membership: null, active: false, recoveryTarget: undefined };
+      }
+      const partyId = row.party_id;
+      const participantId = row.participant_id;
+      const result = await committedRecoveryResult(principal, partyId, participantId,
+        () => projectMembership({ party_id: partyId, participant_id: participantId }, principal),
+        () => call("get_dossier_authorization_snapshot", { p_party_id: partyId, p_principal_id: principal }));
+      return { ...result, recoveryTarget: { partyId, participantId } };
     },
   };
 }

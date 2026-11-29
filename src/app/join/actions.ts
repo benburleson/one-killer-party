@@ -13,6 +13,8 @@ export type GuestFormState = {
   message?: string;
   membership?: GuestMembership;
   projectionPending?: "joined" | "recovered";
+  recoveryTarget?: { partyId: string; participantId: string };
+  activeRecovery?: boolean;
 };
 
 type PrincipalResult =
@@ -99,10 +101,11 @@ export async function redeemRecovery(_state: GuestFormState, form: FormData): Pr
       rateBucketHash("recovery", principal.id, forwardedClientAddress(await headers())),
     );
     if (result?.outcome === "recovered") {
-      return result.membership ? { membership: result.membership } : { projectionPending: "recovered" };
+      return result.membership ? { membership: result.membership } :
+        result.active ? { activeRecovery: true } : { projectionPending: "recovered", recoveryTarget: result.recoveryTarget };
     }
   } catch {
     // Keep expired, forged, consumed, cross-party and provider failures indistinguishable.
   }
-  return { message: "Recovery could not be completed. Ask the host to verify your identity and issue a new credential." };
+  return { message: "Recovery could not be confirmed. Check your party access or ask the host for help before requesting another credential." };
 }

@@ -112,7 +112,8 @@ to that credential permits impersonation and must be restricted accordingly.
   is participant-only; these host and guest lobby projections do not contain
   dossiers. Repository content reads support authorized public and own ACT_1
   content, including clues; see the [game engine](game-engine.md#read-authorization-and-projection).
-  The UI remains LOBBY-only and cannot render a started party; solution
+  The host UI supports ACT_1 operational views and guest recovery; the full
+  guest ACT_1 interface and synchronization remain M3.5 work. Solution
   delivery is not implemented. These repository reads do not imply deployment
   or authorize Production start.
 
@@ -226,6 +227,16 @@ audit metadata, and tombstones the previous principal so it cannot rejoin using
 the invite. Invalid, expired, revoked, replayed and forged tokens return the
 same guest-facing error. The host cannot redeem the token or read participant
 private content.
+
+In ACT_1, the recovery action checks the existing service-only authorization
+snapshot after a committed redemption when the lobby-only projection cannot
+load. It confirms the same participant and new principal without exposing
+private content. The guest sees a completion notice rather than an active game
+view; player navigation and synchronization remain M3.5 work. If the read is
+unavailable, the UI reports the committed recovery without replaying the
+single-use credential. The notice is not reconstructed on reload because the
+current guest membership listing is LOBBY-only; active-party discovery and
+durable guest navigation require a separately reviewed M3.5 read contract.
 
 Rebinding removes the previous principal's authority to that membership, but
 does not immediately revoke its already-issued Supabase access JWT. Supabase's

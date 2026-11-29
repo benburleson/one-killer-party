@@ -34,11 +34,13 @@ function validIdentity(identity: Identity | null): identity is Identity {
   return !!identity && validPartyId(identity.principalId) && validPartyId(identity.sessionId);
 }
 
-function parseSnapshot(raw: unknown, partyId: string) {
+export function parseStartSnapshot(raw: unknown, partyId: string) {
   if (!Array.isArray(raw) || raw.length !== 1 || !raw[0] || typeof raw[0] !== "object") return null;
   const row = raw[0] as Record<string, unknown>;
   if (row.party_id !== partyId || !validVersion(row.party_version)) return null;
-  if (row.status === ACT_1 && validTimestamp(row.phase_started_at)) return { status: ACT_1 } as const;
+  if (row.status === ACT_1 && validTimestamp(row.phase_started_at)) {
+    return { status: ACT_1, version: row.party_version, phaseStartedAt: row.phase_started_at } as const;
+  }
   if (row.status !== LOBBY || row.phase_started_at !== null) return null;
   const pin = publishedVersionRefSchema.safeParse({
     mysteryId: row.mystery_id, version: row.mystery_version,
@@ -46,10 +48,10 @@ function parseSnapshot(raw: unknown, partyId: string) {
   });
   if (!pin.success || !Array.isArray(row.character_ids) || row.character_ids.length !== 8 ||
       !row.character_ids.every(isCanonicalId) || new Set(row.character_ids).size !== 8) return null;
-  return { status: LOBBY, pin: pin.data, characterIds: row.character_ids as string[] } as const;
+  return { status: LOBBY, version: row.party_version, pin: pin.data, characterIds: row.character_ids as string[] } as const;
 }
 
-function readyPackage(raw: unknown, pin: PublishedVersionRef, registered: readonly string[]): boolean {
+export function readyStartPackage(raw: unknown, pin: PublishedVersionRef, registered: readonly string[]): boolean {
   const checked = validateMysteryDefinition(raw, EIGHT_ROLE_PROTOTYPE_RULES);
   if (!checked.ok) return false;
   const definition = checked.definition;
@@ -87,7 +89,7 @@ export async function startGame(
   try {
     const identity = await dependencies.identity();
     if (!validIdentity(identity)) return unavailable;
-    const snapshot = parseSnapshot(await dependencies.snapshot(id, identity.principalId), id);
+    const snapshot = parseStartSnapshot(await dependencies.snapshot(id, identity.principalId), id);
     if (!snapshot) return unavailable;
     let pin: PublishedVersionRef | null = null;
     let characterIds: readonly string[] | null = null;
@@ -97,7 +99,7 @@ export async function startGame(
       const loaded = await dependencies.load(pin);
       const after = await dependencies.identity();
       if (!validIdentity(after) || after.principalId !== identity.principalId || after.sessionId !== identity.sessionId) return unavailable;
-      if (!loaded.ok || !readyPackage(loaded.definition, pin, characterIds)) return unavailable;
+      if (!loaded.ok || !readyStartPackage(loaded.definition, pin, characterIds)) return unavailable;
     } else {
       const after = await dependencies.identity();
       if (!validIdentity(after) || after.principalId !== identity.principalId || after.sessionId !== identity.sessionId) return unavailable;
