@@ -13,7 +13,7 @@
 **Setting:** Blackwood Manor, 1928  
 **Players:** Exactly **8 playable characters** in the first fully authored prototype  
 **Victim:** Edmund Blackwood, a **non-playable** wealthy industrialist  
-**Expected duration:** About 90 minutes, including 20/25/25 minutes across three acts and ~20 minutes for accusations/reveal; flexible, host-controlled  
+**Expected duration:** At least 120 minutes of gameplay, with 30-minute advisory targets for each act and combined accusations/reveal; flexible, host-controlled; arrival and preparation extra  
 **Style:** Balanced theatrical—mostly informal in-character mingling with short public host read-alouds  
 **Delivery:** In-person gathering with mobile web companions; no required props beyond phones
 
@@ -286,7 +286,7 @@ The table preserves the **eight** content-item count while correcting their conc
 
 ### In-person test goals
 
-Recruit **eight adults**, assign roles in advance, and run one complete approximately 90-minute party. Observe: time spent in app, spontaneous conversations, distribution of social participation, confused instructions, ignored missions, clue utilization, success of deception, correctness of accusations, theatrical-event pacing, host burden and enjoyment. Collect **explicit debrief feedback** about clues or chronology that felt arbitrary. Track changes as a new authored content version after editorial approval.
+Recruit **eight adults**, assign roles in advance, and run one complete two-hour-or-longer gameplay session. Observe: time spent in app, spontaneous conversations, distribution of social participation, confused instructions, ignored missions, clue utilization, success of deception, correctness of accusations, theatrical-event pacing, host burden and enjoyment. Collect **explicit debrief feedback** about clues or chronology that felt arbitrary. Track changes as a new authored content version after editorial approval.
 
 ## 13. Prototype completion criteria
 
