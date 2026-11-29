@@ -42,9 +42,17 @@ async function syntheticFixture() {
   fixture.version = "v1";
   fixture.title = "Synthetic Host Mystery";
   fixture.items[0].text = "Synthetic public Act I artifact.";
+  fixture.objectives = fixture.characters.map(({ id }, index) => ({
+    id: `objective-${index + 1}`,
+    characterId: id,
+    releasePhase: "ACT_1",
+    description: `${SYNTHETIC_SENTINELS.objective}-${index + 1}`,
+  }));
   fixture.items.push({ ...fixture.items[3], id: "host-act-one", releasePhase: "ACT_1",
     audience: { kind: "CHARACTER", characterId: "role-3" }, text: "PRIVATE-HOST-ACT-ONE" });
   const metadata = { provenance: "synthetic:e2e", approvedBy: "local-test-operator", approvalReference: "issue-82-e2e" };
+  const approvedAt = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 300_000).toISOString();
   const store = {
     async upload(path: string, bytes: Uint8Array) {
       const { error } = await operator.storage.from(PRIVATE_BUCKET).upload(path, bytes, {
@@ -83,11 +91,10 @@ async function syntheticFixture() {
   const published = await publishMysteryDefinition(fixture, EIGHT_ROLE_PROTOTYPE_RULES, {
     target: "local" as const, projectRef: "local", artifact: {},
     async verify(_artifact: unknown, binding: PublicationBinding) {
-      return { binding, ...metadata, approvedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 300_000).toISOString() };
+      return { binding, ...metadata, approvedAt, expiresAt };
     },
   }, store);
-  if (!published.ok) throw new Error("Synthetic publication failed");
+  if (!published.ok) throw new Error(`Synthetic publication failed: ${published.code}`);
   const publicPackage = await loadTrustedPublicMystery(published.ref, store);
   if (!publicPackage.ok) throw new Error("Synthetic public package verification failed");
   execFileSync("node", [
