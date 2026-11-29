@@ -519,11 +519,20 @@ test("the content module is pure and only wired into trusted server code", () =>
     .filter((name) => /mystery-content/.test(readFileSync(new URL(name, srcUrl), "utf8")));
   assert.deepEqual(importers.sort(), [
     "app/api/lobby/[partyId]/dossier/route.ts", "app/api/lobby/[partyId]/own-content/route.ts",
-    "app/api/lobby/[partyId]/public-content/route.ts", "lib/game/start-core.ts", "lib/game/start.ts",
-    "lib/host/core.ts", "lib/host/service.ts", "lib/lobby/service.ts",
+    "app/api/lobby/[partyId]/public-content/route.ts", "app/host/gameplay-client.ts",
+    "app/host/host-gameplay.tsx", "lib/game/readiness-core.ts", "lib/game/readiness.ts",
+    "lib/game/start-core.ts", "lib/game/start.ts",
+    "lib/host/core.ts", "lib/host/read-core.ts", "lib/host/service.ts", "lib/lobby/service.ts",
   ]);
   for (const name of importers) {
-    assert.doesNotMatch(readFileSync(new URL(name, srcUrl), "utf8"), /^"use client";$/m);
+    const source = readFileSync(new URL(name, srcUrl), "utf8");
+    if (name === "app/host/gameplay-client.ts" || name === "app/host/host-gameplay.tsx") {
+      const references = source.split("\n").filter((line) => line.includes("mystery-content"));
+      assert.equal(references.length, 1, name);
+      assert.match(references[0], /^import type \{ [^;\n]+ \} from "(?:@\/lib\/|\.\.\/\.\.\/lib\/)mystery-content\/gameplay-projection(?:\.ts)?";$/, name);
+    } else {
+      assert.doesNotMatch(source, /^"use client";$/m);
+    }
   }
 
   const trustedLoader = readFileSync(new URL("trusted-loader.ts", moduleUrl), "utf8");
