@@ -56,7 +56,7 @@
 | Mystery | *The Blackwood Affair* (authored placeholder) |
 | Player count | **Exactly 8** for first full playtest; support 6–10 is a **future design goal**, not a requirement to make one mystery work for 6 or 10 immediately |
 | Victim | Non-playable Edmund Blackwood |
-| Duration | About **90 minutes**: Act I 20, Act II 25, Act III 25, finale 20 (suggestions only, not hard deadlines) |
+| Duration | At least **120 minutes** of gameplay: 30 minutes each for Acts I–III and combined finale (advisory, not enforced); arrival/preparation extra |
 | Structure | Setup/lobby → three acts → accusations → reveal → completion |
 | App | Responsive mobile web application; host access on mobile/desktop |
 | Mystery catalog | One structured authored story; no marketplace in MVP |
@@ -101,8 +101,8 @@ These are **proposed experiment targets**, not achieved metrics or release promi
 |---|---|
 | Host setup | Set up and assign eight roles in **under 10 minutes** once guests are known |
 | Guest onboarding | Join and understand essential character information without live technical support |
-| Play length | Full eight-person game can be completed in about **90 minutes** plus optional extensions |
-| Screen time | Aim for roughly **5–10 minutes of active phone use** per guest over 90 minutes; measure rather than enforce |
+| Play length | Full eight-person game can be completed in at least **120 minutes**, plus arrival and preparation |
+| Screen time | Aim for roughly **5–10 minutes of active phone use** per guest over a two-hour or longer game; measure rather than enforce |
 | Social engagement | Every guest has at least two interactions initiated by an objective or clue per act; observe, do not require tracking |
 | Clue reliability | Correct release, exactly once logically, to the correct audience, despite retries/reconnect |
 | Security | Zero premature reveals of solution-only data in black-box authorization tests |
