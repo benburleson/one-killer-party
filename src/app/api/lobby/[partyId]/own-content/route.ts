@@ -2,8 +2,6 @@ import { getOwnGameplay } from "@/lib/mystery-content/gameplay";
 import { gameplayMethodResponse, gameplayRequest } from "@/lib/mystery-content/gameplay-request";
 import { sameOrigin } from "@/lib/request";
 
-export const dynamic = "force-dynamic";
-
 export async function POST(_request: Request, { params }: { params: Promise<{ partyId: string }> }) {
   return gameplayRequest(params, { sameOrigin, read: getOwnGameplay });
 }

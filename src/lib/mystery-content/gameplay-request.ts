@@ -15,8 +15,7 @@ export async function gameplayRequest(
   try {
     if (!await dependencies.sameOrigin()) return unavailable(403);
     const result = await dependencies.read((await partyId).partyId);
-    if (result.kind === "unauthorized") return unavailable(404);
-    if (result.kind === "unavailable") return unavailable(503);
+    if (result.kind !== "ok") return unavailable(result.kind === "unauthorized" ? 404 : 503);
     return Response.json({ context: result.context, content: result.content }, { headers });
   } catch {
     return unavailable(503);
