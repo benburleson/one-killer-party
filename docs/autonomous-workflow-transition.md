@@ -1,0 +1,28 @@
+# Autonomous workflow transition (AW)
+
+**Status:** target decisions agreed; implementation and activation pending. Pause gameplay work now, preserve existing branches/issues and record outstanding state before resuming. Do not infer deployed state from source. Current [workflow setup](workflow-setup.md) and [Production operations](production-operations.md) remain authoritative until explicit capability activation. This documentation does not authorize production actions.
+
+The owner has selected Claude-led planning and implementation, independent Codex review, automatic routine merges and compatible migrations, persistent staging, objective-only approval, escalation of material disagreements, hybrid billing under $1,000/month, Mac mini with CLI/GitHub/Remote Desktop, in-repository orchestration, owner approval of security/permission changes only, isolated synthetic production smoke tests, and halt/notify before any recovery mutation. See [architecture](architecture/autonomous-development.md) and [security model](architecture/agent-security-model.md).
+
+| Phase | Scope | Exit evidence |
+| --- | --- | --- |
+| AW1 Architecture | Document design, governance and gates; keep existing restrictions | Owner reviews and merges documentation PR; no capability activation |
+| AW2 Mac bootstrap | Inventory hardware; dedicated account, CLI authentication, subscription/API terms, Docker/devcontainer, local test tooling; verify independent access | Both agents run bounded tasks and existing tests; credentials isolated; resource/billing limits established |
+| AW3 Review loop | Fixed plan/code review contracts, immutable candidate, remediation, trusted GitHub check identity and ruleset verification | Pilot PR reviewed with existing human merge; seeded defects, stale/spoofed approvals and malformed review blocked |
+| AW4 Staging | Dedicated Vercel/Supabase, protected hostname, synthetic accounts and packages, migration upgrade tests and hosted Playwright | Representative candidate validated without production data; isolation and drift checks proven |
+| AW5 Orchestration | Durable state, dependency scheduling, worktree management, CLI, budgets, notification and recovery | Multi-slice dry run resumes after kill/restart, prevents duplicate effects and respects limits; human merge remains until activated |
+| AW6 Release | Trusted merge/release identities, disable unconditional promotion, compatible migration policy, staged deployment, synthetic smoke tests, failure halt | Owner authorizes capability activation after dry runs and negative tests; routine controlled production release verified; simulated failure halts without rollback |
+| AW7 Gameplay pilot | Reconcile paused gameplay scope and authorize bounded milestone | Complete objective through full loop, independent acceptance and verified releases, no routine owner coordination |
+| AW8 Cutover | Retire obsolete Copilot automation, consolidate agent-neutral guidance and operational docs | New default accurately documented; obsolete permissions/workflows removed after validation |
+
+## Gate activation
+
+Each phase records exact revision, evidence, limitations and enabled capabilities in the engineering record. Owner explicitly approves security/permission changes and initial activation of privileged capabilities; routine work thereafter uses milestone authorization. No phase may silently weaken current restrictions. Bootstrap Claude/Codex manually; use their independent review loop to build later phases. Do not assign transition wholesale to Copilot. Keep GitHub CI independent and reuse existing scripts. Update current-state docs when capabilities actually become operational, not in advance.
+
+## End-to-end acceptance
+
+Demonstrate authenticated milestone authorization, independently reviewed plan, dependency-aware slices and isolated delegation; GitHub issue/PR evidence; exact revision review and CI with stale/spoofed results rejected; local and hosted staging validation; controlled merge, migration and deployment; isolated production verification; halt/notification on failure without recovery mutations; restart reconciliation; spending/concurrency limits; inability to expand authority; final integrated acceptance report. Test negative cases, including crash after external side effect, invalid credentials, wrong environment, concurrent release, budget exhaustion, failed migration and failed smoke test. Do not claim completion from documentation alone.
+
+## Deferred implementation decisions
+
+AW2: hardware limits, actual subscriptions and unattended execution terms; AW3: GitHub App/ruleset feasibility; AW4: hosting plan, exact staging configuration and authentication; AW5: storage/process lifecycle implementation; AW6: precise migration credential scope, production smoke-test authentication and promotion controls. If platform constraints prevent enforcement, stop and propose an alternative rather than bypass controls.
