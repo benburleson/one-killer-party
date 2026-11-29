@@ -5,9 +5,9 @@
 
 ## 1. Scope and rules of authority
 
-This document specifies how the **in-person, phone-companion, app-guided, host-intervenable** game functions. **CONFIRMED:** Hybrid clue discovery, host-assigned characters, a murderer who knows their guilt, a balanced theatrical experience, and no required AI. Other details below are baseline proposals as identified in the [decision register](decisions-and-open-questions.md), particularly timing, scoring, exact buttons and automatic transitions.
+This document specifies how the **in-person, phone-companion, app-guided, host-intervenable** game functions. **CONFIRMED:** Hybrid clue discovery, host-assigned characters, a murderer who knows their guilt, a balanced theatrical experience, and no required AI. Other details below are baseline proposals as identified in the [decision register](decisions-and-open-questions.md), particularly scoring, exact buttons and later-phase controls. M3 decisions D-036–D-046 are confirmed; the [game engine architecture](../architecture/game-engine.md) defines the proposed implementation contract.
 
-A single game **session** (here called a *party*) instantiates one immutable version of a mystery. **Players** are participants with one assigned playable character each. The host may also be a player (supported design requirement); a nonplaying host remains a possible UI scenario but its exact admission/role-count rules are open.
+A single game **session** (here called a *party*) instantiates one immutable version of a mystery. **Players** are participants with one assigned playable character each. The host may also be a player (supported design requirement); a nonplaying host is supported; eight player slots include the host only when explicitly enrolled (D-022).
 
 ## 2. Core loop
 
@@ -42,21 +42,21 @@ A single game **session** (here called a *party*) instantiates one immutable ver
 | Phase | Goal and content | Suggested time | Advancement |
 |---|---|---:|---|
 | `LOBBY` | Guests join, host assigns one role each, prepares party | Flexible | Host `START_GAME` after readiness |
-| `ACT_1` — The Gathering | Introduce roles, relationships, personal secrets and social objectives; scripted welcome | 20 minutes | Host `ADVANCE_ACT` |
-| `ACT_2` — The Murder | Scripted discovery; initial public/private evidence; alibis and interrogations | 25 minutes | Host `ADVANCE_ACT` |
-| `ACT_3` — The Reckoning | Deeper evidence, audit revelation and public confrontation; revisit suspicions | 25 minutes | Host `OPEN_ACCUSATIONS` |
-| `ACCUSATIONS` | Each player independently submits final suspect, motive and method | Part of 20-minute finale | Host locks when ready, with readiness safeguards |
+| `ACT_1` — The Gathering | Introduce roles, relationships, personal secrets and social objectives; scripted welcome | 30 minutes | Host `ADVANCE_ACT` |
+| `ACT_2` — The Murder | Scripted discovery; initial public/private evidence; alibis and interrogations | 30 minutes | Host `ADVANCE_ACT` |
+| `ACT_3` — The Reckoning | Deeper evidence, audit revelation and public confrontation; revisit suspicions | 30 minutes | Host `OPEN_ACCUSATIONS` |
+| `ACCUSATIONS` | Each player independently submits final suspect, motive and method | Part of 30-minute finale | Host locks when ready, with readiness safeguards |
 | `REVEAL` | Narrative reconstruction; answer key and optional scores | Part of finale | Host completes after reveal |
 | `COMPLETE` | Finished, optional retrospective/awards | No duration | Terminal for prototype |
 
-**Important timeline distinction:** *The Blackwood Affair* gives clock times (8:30–9:30 p.m.) for **fictional events**, while 0–90 minutes is **real party progression**. The murder is not enacted live at minute 20; the Act II narrator declares that the fictional murder has occurred. Exact framing of pre-murder recollections versus Act I mingling is an [open narrative continuity issue](decisions-and-open-questions.md).
+**Important timeline distinction:** *The Blackwood Affair* gives clock times (8:30–9:30 p.m.) for **fictional events**, while 0–120+ minutes is **real party progression**. The murder is not enacted live at a fixed real-world minute; the Act II narrator declares that the fictional murder has occurred. Exact framing of pre-murder recollections versus Act I mingling is an [open narrative continuity issue](decisions-and-open-questions.md).
 
 ### Pause, extension and timing
 
 - **CONFIRMED direction:** Host can intervene; app suggests timing but does not auto-advance acts by default.
 - **BASELINE PROPOSAL:** `paused` is an orthogonal state flag, not a new story phase. Pause suspends countdown/pacing prompts, **not** visibility of previously released content or ordinary social conversation.
 - **BASELINE PROPOSAL:** Extend act updates suggested schedule, not clue release conditions.
-- Automatically scheduled events and host-only re-send notification behavior remain proposals, not validated MVP requirements.
+- No automatic phase transitions. Exact pause/extension and resend controls remain proposals; the host sees advisory pacing based on authoritative phase start timestamps. At least two hours of gameplay, excluding arrival and preparation.
 
 ## 4. Transition rules and game engine invariants
 
@@ -76,7 +76,7 @@ Represent phase changes as an explicit **server-authoritative state machine**; c
 | `REVEAL_SOLUTION` | Locked accusations; authorized host | Host | One-way unlock of solution for eligible audience; no pre-reveal leak |
 | `COMPLETE_GAME` | `REVEAL` | Host | Mark finished, preserve record, no further act changes |
 
-**OPEN:** Whether accusation-lock is modeled as a flag on `ACCUSATIONS` or a separate `ACCUSATIONS_LOCKED` state; whether host can undo phase changes, reassign roles after start, close/reopen joining, or force start with missing players. These must not be implicitly implemented.
+**CONFIRMED (D-036, D-037, D-043):** Forward-only confirmed transitions; start requires eight assigned eligible participants and a valid published package. No force start, presence, read receipts or individual readiness. No new admission, removal, replacement or reassignment after start; recovery preserves the participant and role. **OPEN:** Accusation-lock representation and missing-vote behavior.
 
 **Engineering invariants:**
 
@@ -179,3 +179,6 @@ Optional app social nudges should be authored and context-aware (“You haven't 
 - **Host spoiler risk:** Assigning role packages and operating controls must not reveal the culprit; tester/author roles must be separated from host roles.
 - **Phone friction:** Repeated prompts can undermine social play; measure actual screen time and trim where needed.
 - **Social safety:** Role-play may introduce interpersonal discomfort; a clear out-of-character opt-out/safety norm is an **OPEN proposed addition**, not yet agreed.
+## M3 information and connectivity rules
+
+D-038–D-046: Starting dossiers and authorized released clues remain available while authorized; objectives are current-act only. The murderer briefing remains privately accessible from ACT_1. Public narration is read aloud by the host and available digitally after commit; authorized private releases occur at the same transition. Generic in-app and optional Web Push notices never contain private text or grant access. PWA installation/permission is optional, not a readiness gate. Hosts and guests may participate in multiple independent parties; optional custom party names distinguish them. Offline, only last-known public information may remain marked stale; private reads require online authorization and no commands are queued. See the [game engine](../architecture/game-engine.md) and [notification contract](../architecture/web-push.md) for technical design.
