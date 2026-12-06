@@ -64,10 +64,10 @@ Run each [validation](#validation) and
 the same way, prefixed with `devcontainer exec --workspace-folder .`; those
 lists remain authoritative.
 
-The dev container image ships a fixed Node 22 minor (currently 22.16.0), while
-CI's `setup-node` with `node-version: '22'` installs the newest 22.x. Behavior
-such as experimental warnings can differ between them; CI is authoritative for
-its own version.
+The dev container runs whatever Node 22.x its resolved image ships, while CI's
+`setup-node` with `node-version: '22'` resolves a matching 22.x (possibly a
+cached one). Minor versions and their behavior, such as experimental warnings,
+can differ between them; CI is authoritative for its own version.
 
 ### Repeating local browser integration
 
