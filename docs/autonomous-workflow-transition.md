@@ -9,7 +9,7 @@ The owner has selected Claude-led planning and implementation, independent Codex
 | Phase | Scope | Exit evidence |
 | --- | --- | --- |
 | AW1 Architecture | Document design, governance and gates; keep existing restrictions | Owner reviews and merges documentation PR; no capability activation |
-| AW2 Mac bootstrap | Inventory hardware; two-account model (Standard agent account for all agent workloads, owner admin account for owner-only steps), machine user working from a fork, CLI authentication, supervised-use subscription/API terms, Docker/devcontainer, local test tooling; verify independent access | Both agents run bounded tasks and existing tests; credentials isolated per the [credential classes](architecture/agent-security-model.md#local-isolation): agent account holds only machine-user GitHub authority without upstream write and spend-bounded model-service authentication, no owner, Production, publisher or platform-admin credentials; resource/billing limits and supervised-use terms established |
+| AW2 Mac bootstrap | Inventory hardware; two-account model (Standard agent account for all agent workloads, owner admin account for owner-only steps), machine user working from a fork, CLI authentication, supervised-use subscription/API terms, Docker/devcontainer, local test tooling; verify independent access | Both agents run bounded tasks and existing tests; credentials isolated per the [credential classes](architecture/agent-security-model.md#local-isolation): agent account holds only machine-user GitHub authority working from a fork (upstream write only under the owner-accepted AW2 exception) and spend-bounded model-service authentication, no owner, Production, publisher or platform-admin credentials; resource/billing limits and supervised-use terms established |
 | AW3 Review loop | Fixed plan/code review contracts, immutable candidate, remediation, trusted GitHub check identity and ruleset verification | Pilot PR reviewed with existing human merge; seeded defects, stale/spoofed approvals and malformed review blocked |
 | AW4 Staging | Dedicated Vercel/Supabase, protected hostname, synthetic accounts and packages, migration upgrade tests and hosted Playwright | Representative candidate validated without production data; isolation and drift checks proven |
 | AW5 Orchestration | Durable state, dependency scheduling, worktree management, CLI, budgets, notification and recovery | Multi-slice dry run resumes after kill/restart, prevents duplicate effects and respects limits; human merge remains until activated |
@@ -25,7 +25,7 @@ AW2 establishes supervised-use terms only: owner-started, supervised sessions. U
 
 ## Merge authority
 
-Every merge to `main` is a Production release while unconditional promotion remains. Merges stay human (owner) actions until the AW3 gate is proven and unconditional promotion is removed (AW6). The machine user has no upstream write. When automatic merge is enabled, a trusted release controller performs it, never Claude's implementation credential.
+Every merge to `main` is a Production release while unconditional promotion remains. Merges stay human (owner) actions until the AW3 gate is proven and unconditional promotion is removed (AW6). The machine user never merges, approves or pushes upstream. When automatic merge is enabled, a trusted release controller performs it, never Claude's implementation credential.
 
 ## Review standards
 
