@@ -48,6 +48,27 @@ Supabase database-security and private package integration checks, plus
 separate browser smoke/integration coverage.
 It must not receive production database credentials.
 
+### Dev Container CLI validation
+
+Without an editor, the Dev Container CLI starts the same container from
+[`devcontainer.json`](../.devcontainer/devcontainer.json) and runs commands
+inside it:
+
+```sh
+devcontainer up --workspace-folder .
+devcontainer exec --workspace-folder . npm run test:unit
+```
+
+Run each [validation](#validation) and
+[repeating browser integration](#repeating-local-browser-integration) command
+the same way, prefixed with `devcontainer exec --workspace-folder .`; those
+lists remain authoritative.
+
+The dev container runs whatever Node 22.x its resolved image ships, while CI's
+`setup-node` with `node-version: '22'` resolves a matching 22.x (possibly a
+cached one). Minor versions and their behavior, such as experimental warnings,
+can differ between them; CI is authoritative for its own version.
+
 ### Repeating local browser integration
 
 Use an exclusively owned disposable stack with Docker, Node 22, `npm ci` and
