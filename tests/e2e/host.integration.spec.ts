@@ -1,8 +1,10 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
-import { configureTurnstile, requestMagicLink, signIn, verifiedSubmit } from "./local-auth";
+import { configureTurnstile, createPartyButton, requestMagicLink, signIn, verifiedSubmit } from "./local-auth";
+import { watchDiagnostics, writeDiagnostics } from "./diagnostics";
 import { isolateLocalRateLimits, localJoinRateLimited } from "./local-isolation";
 
 test.beforeEach(isolateLocalRateLimits);
+test.afterEach(writeDiagnostics);
 
 async function admissionCategory(page: Page): Promise<string> {
   if (await page.getByRole("heading", { name: "You’re in the lobby" }).count()) return "joined";
@@ -20,11 +22,12 @@ async function newTestContext(browser: Browser, testInfo: TestInfo) {
   const { viewport, isMobile, hasTouch } = testInfo.project.use;
   const context = await browser.newContext({ baseURL: "http://127.0.0.1:3000", viewport, isMobile, hasTouch });
   await configureTurnstile(context);
-  return context;
+  return watchDiagnostics(context);
 }
 
 test("local host sign-in, party access, isolation and sign-out", async ({ page, browser }, testInfo) => {
   await configureTurnstile(page.context());
+  watchDiagnostics(page.context());
   let stage = "sign-in screen";
   let admissionOutcomes: string[] = [];
   const guestContexts: BrowserContext[] = [];
@@ -72,9 +75,10 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
       await unhydrated.close();
     }
     stage = "party creation has a stable ID before enabling submission";
+    const create = await createPartyButton(page);
     await expect(page.locator('input[name="partyId"]')).toHaveValue(/^[0-9a-f-]{36}$/);
     stage = "party creation";
-    await page.getByRole("button", { name: "Create a Blackwood Affair party" }).click();
+    await create.click();
     // The creation response may contain the one-time invite; never screenshot it.
     const invite = page.getByRole("region", { name: "New invite" });
     await expect(invite).toBeVisible();
