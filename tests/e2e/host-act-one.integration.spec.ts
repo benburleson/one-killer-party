@@ -7,10 +7,12 @@ import { publishMysteryDefinition, type PublicationBinding } from "../../src/lib
 import { PRIVATE_BUCKET, loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
 import { EIGHT_ROLE_PROTOTYPE_RULES } from "../../src/lib/mystery-content/validate.ts";
 import { SYNTHETIC_SENTINELS, syntheticMysteryPackage } from "../unit/fixtures/synthetic-mystery-package.mjs";
-import { configureTurnstile, signIn, verifiedSubmit } from "./local-auth";
+import { configureTurnstile, createPartyButton, signIn, verifiedSubmit } from "./local-auth";
+import { watchDiagnostics, writeDiagnostics } from "./diagnostics";
 import { isolateLocalRateLimits } from "./local-isolation";
 
 test.beforeEach(isolateLocalRateLimits);
+test.afterEach(writeDiagnostics);
 
 // This setup follows the trusted local publication/start path used by the
 // existing active-mystery browser test, not an application test endpoint.
@@ -112,7 +114,7 @@ async function testContext(browser: Browser, mobile: boolean) {
     isMobile: mobile, hasTouch: mobile,
   });
   await configureTurnstile(context);
-  return context;
+  return watchDiagnostics(context);
 }
 
 test("host readiness, Act I views and active recovery use synthetic trusted state", async ({ browser }, testInfo) => {
@@ -131,7 +133,7 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
       }
     });
     await signIn(host);
-    await host.getByRole("button", { name: "Create a Blackwood Affair party" }).click();
+    await (await createPartyButton(host)).click();
     const invite = host.getByRole("region", { name: "New invite" });
     await expect(invite).toBeVisible();
     const code = await invite.locator("strong").textContent();
