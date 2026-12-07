@@ -49,7 +49,9 @@ export function watchDiagnostics(context: BrowserContext) {
   return context;
 }
 
-export async function writeDiagnostics(_: unknown, testInfo: TestInfo) {
+// Playwright requires hook fixtures to be destructured; this hook uses none.
+// eslint-disable-next-line no-empty-pattern
+export async function writeDiagnostics({}, testInfo: TestInfo) {
   const record = records.get(testInfo);
   if (process.env.CI || !record || testInfo.status === testInfo.expectedStatus) return;
   await writeFile(testInfo.outputPath("diagnostics.json"),
