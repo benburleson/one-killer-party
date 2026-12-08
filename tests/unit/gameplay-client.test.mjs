@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HostOwnRequest, parseHostOwn, parseHostPublic } from "../../src/app/host/gameplay-client.ts";
+import {
+  ACT_ONE_NOTICE, OwnContentLifecycle, OwnContentRequest as HostOwnRequest, cumulativeClues,
+  parseGameplayOwn as parseHostOwn, parseGameplayPublic as parseHostPublic,
+} from "../../src/app/gameplay-client.ts";
 
 const expected = {
   partyId: "party", version: 3, participantId: "participant", characterId: "character",
-  phaseStartedAt: "2026-01-01T00:00:00Z", context: "context",
+  phaseStartedAt: "2026-01-01T00:00:00Z", context: "context", isHost: true,
 };
 const context = {
   partyId: expected.partyId, partyVersion: expected.version, participantId: expected.participantId,
@@ -59,4 +62,35 @@ test("own content is requested only on open and invalidated delayed responses ca
   assert.equal(calls, 1);
   assert.deepEqual(await request.open(expected, async () =>
     new Response(JSON.stringify({ context, content: ownContent }), { status: 200 })), ownContent);
+});
+
+test("a player context is accepted only for the non-host scope it was reconciled with", () => {
+  const player = { ...expected, isHost: false };
+  const playerContext = { ...context, isHost: false };
+  assert.deepEqual(parseHostOwn({ context: playerContext, content: ownContent }, player), ownContent);
+  assert.equal(parseHostOwn({ context, content: ownContent }, player), null);
+  assert.equal(parseHostPublic({ context: playerContext, content: publicContent }, expected), null);
+});
+
+test("clues are cumulative, labelled by scope and never duplicated; private items need an open section", () => {
+  const item = (id, kind = "EVIDENCE") => ({ id, releasePhase: "ACT_1", kind, text: id });
+  const shared = [item("public-1"), item("public-2", "RUMOR")];
+  assert.deepEqual(cumulativeClues(shared, null).map(({ item: { id }, scope }) => [id, scope]),
+    [["public-1", "public"], ["public-2", "public"]]);
+  assert.deepEqual(cumulativeClues(shared, [item("own-1", "PERSONAL_KNOWLEDGE"), item("public-1")])
+    .map(({ item: { id }, scope }) => [id, scope]),
+  [["public-1", "public"], ["public-2", "public"], ["own-1", "own"]]);
+  assert.deepEqual(cumulativeClues([], []), []);
+  assert.equal(parseHostPublic({ context, content: { ...publicContent, items: [item("x"), item("x")] } }, expected), null);
+});
+
+test("the act notice is one generic sentence and private intent survives suspension but not close", () => {
+  assert.doesNotMatch(ACT_ONE_NOTICE, /murder|briefing|objective|clue|\d/i);
+  const lifecycle = new OwnContentLifecycle();
+  const generation = lifecycle.begin();
+  assert.equal(lifecycle.suspend(), true);
+  assert.equal(lifecycle.isCurrent(generation), false);
+  assert.equal(lifecycle.shouldResume(), true);
+  lifecycle.close();
+  assert.equal(lifecycle.shouldResume(), false);
 });

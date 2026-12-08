@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startGame } from "../../src/lib/game/start-core.ts";
+import { startGame, startGateEnabled } from "../../src/lib/game/start-core.ts";
 import { syntheticMysteryPackage, SYNTHETIC_SENTINELS } from "./fixtures/synthetic-mystery-package.mjs";
 
 const party = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -24,6 +24,7 @@ const ready = () => {
   return definition;
 };
 const dependencies = (overrides = {}) => ({
+  gate: () => true,
   identity: async () => identity(),
   snapshot: async () => [row()],
   load: async () => ({ ok: true, definition: ready() }),
@@ -221,4 +222,22 @@ test("a competing start is reconciled by the authoritative command without anoth
   release();
   assert.deepEqual(await pending, { kind: "already_started", version: 13, phaseStartedAt: timestamp });
   assert.equal(commands, 1);
+});
+
+test("the release gate is off unless exactly enabled and blocks every path before any read or mutation", async () => {
+  for (const value of [undefined, null, "", "TRUE", "True", " true", "true ", "1", "yes", "enabled", true, 1]) {
+    assert.equal(startGateEnabled(value), false, String(value));
+  }
+  assert.equal(startGateEnabled("true"), true);
+  const guard = () => { throw Error("must not be reached"); };
+  const closed = { identity: guard, snapshot: guard, load: guard, start: guard };
+  for (const gate of [() => false, () => "true", () => 1, () => { throw Error("config"); }, undefined]) {
+    assert.deepEqual(await startGame(party, 12, true, dependencies({ ...closed, gate })), { kind: "disabled" });
+  }
+  // Forged or stale inputs learn nothing more while the gate is closed.
+  assert.deepEqual(await startGame("not-a-party", -1, "yes", dependencies({ ...closed, gate: () => false })), { kind: "disabled" });
+  // A gate closed during preflight still prevents the mutation.
+  let checks = 0;
+  assert.deepEqual(await call(dependencies({ gate: () => ++checks === 1, start: guard })), { kind: "disabled" });
+  assert.equal(checks, 2);
 });
