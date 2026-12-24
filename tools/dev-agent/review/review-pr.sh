@@ -36,7 +36,7 @@ EV=$(mktemp -d "${TMPDIR:-/tmp}/okp-review-ev-XXXXXX"); trap 'rm -rf "$EV"' EXIT
 gh run view "$(jq -r .databaseId <<<"$run")" -R "$SLUG" --json conclusion,databaseId,headSha,jobs \
   --jq '{conclusion,databaseId,headSha,jobs:[.jobs[]|{name,conclusion}]}' > "$EV/ci.json"
 issues=$( { jq -r '.closingIssuesReferences[].number' <<<"$pr"
-  jq -r .body <<<"$pr" | grep -oiE '(addresses|fixes|closes|resolves|refs) #[0-9]+' | grep -oE '[0-9]+'; } | sort -un)
+  jq -r .body <<<"$pr" | grep -oiE '(addresses|fixes|closes|resolves|refs) #[0-9]+' | grep -oE '[0-9]+' || true; } | sort -un)
 for i in $issues; do
   gh issue view "$i" -R "$SLUG" --json number,title,body --jq '"# Issue #\(.number): \(.title)\n\n\(.body)"' > "$EV/issue-$i.md"
 done
