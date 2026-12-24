@@ -153,13 +153,16 @@ test("run-review accepts only schema-valid, SHA-bound output", () => {
 
     // Two simultaneous invocations for the same record: exactly one reserves it.
     const both = spawnSync("bash", ["-c", [
-      `"$1" "$2" "$3" "$4" 40 "$5" > "$6/c1.out" 2> "$6/c1.err" & p1=$!`,
-      `"$1" "$2" "$3" "$4" 40 "$5" > "$6/c2.out" 2> "$6/c2.err" & p2=$!`,
+      `{ date +%s.%N; "$1" "$2" "$3" "$4" 40 "$5"; s=$?; date +%s.%N; exit $s; } > "$6/c1.out" 2> "$6/c1.err" & p1=$!`,
+      `{ date +%s.%N; "$1" "$2" "$3" "$4" 40 "$5"; s=$?; date +%s.%N; exit $s; } > "$6/c2.out" 2> "$6/c2.err" & p2=$!`,
       `wait $p1; a=$?; wait $p2; echo "$a $?"`].join("\n"),
       "_", join(TOOL, "run-review.sh"), t.work, head, t.base, t.ev, t.dir], { encoding: "utf8",
       env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}`, FAKE_MODE: "approve", FAKE_SLEEP: "500",
         REVIEW_RECORDS: join(t.dir, "records") } });
-    const detail = ["c1.out", "c1.err", "c2.out", "c2.err"].map((f) => `${f}: ${readFileSync(join(t.dir, f), "utf8")}`).join("\n");
+    const r40 = join(t.dir, "records", `${head}-r40`);
+    const detail = ["c1.out", "c1.err", "c2.out", "c2.err"].map((f) => `${f}: ${readFileSync(join(t.dir, f), "utf8")}`)
+      .concat(existsSync(r40) ? [`r40: ${readdirSync(r40).join(",")}`, `record: ${readFileSync(join(r40, "record.txt"), "utf8")}`] : [])
+      .join("\n");
     assert.deepEqual(both.stdout.trim().split(" ").sort(), ["0", "2"], `${both.stderr}\n${detail}`);
   } finally {
     rmSync(t.dir, { recursive: true, force: true });
