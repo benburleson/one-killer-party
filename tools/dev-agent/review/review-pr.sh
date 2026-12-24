@@ -14,6 +14,7 @@ REPO=${REVIEW_REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}
 SLUG=$(git -C "$REPO" remote get-url upstream | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
 STATE=${REVIEW_STATE:-$HOME/.local/state/okp-review}
 [[ ${REVIEW_DRY_RUN:-} == 1 ]] && STATE=$STATE/dry-run
+STATE=$STATE/repos/$(printf '%s' "$SLUG" | tr -c 'A-Za-z0-9._-' '_')   # all state is per upstream repository
 export REVIEW_RECORDS=$STATE/records/pr-$N   # per PR: two PRs may share a head SHA
 INDEX=$STATE/pr-$N.log   # one line per review: <round> <sha> <record dir or ->
 CONTEXT=codex-review
@@ -58,14 +59,16 @@ publish() {   # <round> <record dir or ->
     if (( round >= 3 )) && [[ $verdict != approve ]]; then echo; echo "Review bound of 3 rounds reached: open findings escalate to the owner."; fi
     echo; echo "<sub>Informational; the owner approves and merges.</sub>"
   } > "$body"
-  local existing marks=$STATE/pr-$N-$S marker="<!-- codex-review pr=$N sha=$S round=$round -->"
+  local existing me marks=$STATE/pr-$N-$S marker="<!-- codex-review pr=$N sha=$S round=$round -->"
   echo "$marker" >> "$body"
   if [[ ${REVIEW_DRY_RUN:-} == 1 ]]; then
     echo "DRY RUN status=$state context=$CONTEXT description=\"$desc\""; cat "$body"
   else
     # The marker makes the comment idempotent: an ambiguous earlier attempt may have posted it.
     if [[ ! -e $marks.comment ]]; then
-      existing=$(gh api "repos/$SLUG/issues/$N/comments" --paginate --jq '.[].body')
+      # Only our own comment counts: anyone can post the marker text.
+      me=$(gh api user --jq .login)
+      existing=$(gh api "repos/$SLUG/issues/$N/comments" --paginate --jq ".[] | select(.user.login == \"$me\") | .body")
       grep -qF -- "$marker" <<<"$existing" || gh pr comment "$N" -R "$SLUG" --body-file "$body" >/dev/null
     fi
     touch "$marks.comment"

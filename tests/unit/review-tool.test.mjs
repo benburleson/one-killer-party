@@ -45,6 +45,7 @@ else if (mode !== "missing") fs.writeFileSync(out, JSON.stringify(outputs[mode])
 // Minimal gh: PR head from a file, completed CI, one linked issue; comment/status calls are logged and can fail.
 const FAKE_GH = `#!/usr/bin/env node
 const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
 const d = process.env.FAKE_GH_DIR, a = process.argv.slice(2), log = (l) => fs.appendFileSync(d + "/calls", l + "\\n");
 const head = fs.readFileSync(d + "/head", "utf8").trim();
 const jq = a.includes("--jq") ? a[a.indexOf("--jq") + 1] : "";
@@ -56,11 +57,13 @@ else if (a[0] === "run" && a[1] === "view") console.log(JSON.stringify({ conclus
 else if (a[0] === "issue" && a[1] === "view") console.log("# Issue #3: t\\n\\nbody");
 else if (a[0] === "pr" && a[1] === "comment") {
   // fail-after-comment: GitHub accepted the comment but the client saw an error.
-  fs.appendFileSync(d + "/bodies", JSON.stringify(fs.readFileSync(a[a.indexOf("--body-file") + 1], "utf8")) + "\\n");
+  fs.appendFileSync(d + "/bodies", JSON.stringify({ user: { login: "okp-agent" }, body: fs.readFileSync(a[a.indexOf("--body-file") + 1], "utf8") }) + "\\n");
   log("comment " + head);
   if (fs.existsSync(d + "/fail-after-comment")) { fs.rmSync(d + "/fail-after-comment"); process.exit(1); }
-} else if (a[0] === "api" && a[1].endsWith("/comments")) {
-  if (fs.existsSync(d + "/bodies")) for (const l of fs.readFileSync(d + "/bodies", "utf8").trim().split("\\n")) console.log(JSON.parse(l));
+} else if (a[0] === "api" && a[1] === "user") console.log("okp-agent");
+else if (a[0] === "api" && a[1].endsWith("/comments")) {   // real jq over stored comments, like gh --jq
+  const all = fs.existsSync(d + "/bodies") ? fs.readFileSync(d + "/bodies", "utf8").trim().split("\\n").map((l) => JSON.parse(l)) : [];
+  process.stdout.write(spawnSync("jq", ["-r", jq], { input: JSON.stringify(all), encoding: "utf8" }).stdout);
 } else if (a[0] === "api") { if (fs.existsSync(d + "/fail-status")) process.exit(1); log("status " + a.find((x) => x.startsWith("state=")) + " " + head); }
 else { console.error("unexpected gh " + a.join(" ")); process.exit(2); }
 `;
@@ -116,6 +119,8 @@ function reviewPr(t, mode, extra = {}, pr = "7") {
     FAKE_GH_DIR: t.gh, REVIEW_STATE: join(t.dir, "state"), REVIEW_REPO: t.repo, ...extra };
   return spawnSync("bash", [join(TOOL, "review-pr.sh"), pr], { encoding: "utf8", env });
 }
+const stateOf = (t) => join(t.dir, "state", "repos", readdirSync(join(t.dir, "state", "repos"))
+  .find((d) => d.endsWith("_upstream")));
 const calls = (t) => readFileSync(join(t.gh, "calls"), "utf8").trim().split("\n").filter(Boolean);
 const codexRuns = (t) => (existsSync(join(t.dir, "count-pr")) ? Number(readFileSync(join(t.dir, "count-pr"), "utf8")) : 0);
 
@@ -160,7 +165,10 @@ test("run-review accepts only schema-valid, SHA-bound output", () => {
 test("run-review snapshots the exact tree regardless of candidate .gitattributes", () => {
   const t = setup();
   try {
-    writeFileSync(join(t.work, ".gitattributes"), "hidden.txt export-ignore\nsubst.txt export-subst\n");
+    writeFileSync(join(t.work, ".gitattributes"), "hidden.txt export-ignore\nsubst.txt export-subst\ncrlf.txt text eol=crlf\n");
+    writeFileSync(join(t.work, "crlf.txt"), "line one\nline two\n");
+    writeFileSync(join(t.work, "café.txt"), "non-ASCII path\n");
+    writeFileSync(join(t.work, "new\nline.txt"), "embedded newline in path\n");
     writeFileSync(join(t.work, "hidden.txt"), "reviewer must see this\n");
     writeFileSync(join(t.work, "subst.txt"), "$Format:%H$\n");
     sh(t.work, "git", ["add", "."]); sh(t.work, "git", ["commit", "-qm", "attributes"]);
@@ -168,9 +176,12 @@ test("run-review snapshots the exact tree regardless of candidate .gitattributes
     const r = runReview(t, head, "approve", 1);
     assert.equal(r.status, 0);
     assert.equal(r.record.snapshot_tree_check, "match");
-    const files = readFileSync(join(r.out, "snap-files.txt"), "utf8");
-    assert.match(files, /\thidden\.txt$/m);
-    assert.equal(files, readFileSync(join(r.out, "tree-files.txt"), "utf8"), "every blob byte-identical, substitution not applied");
+    const files = readFileSync(join(r.out, "snap-files.z"), "utf8").split("\0").filter(Boolean).sort();
+    for (const name of ["hidden.txt", "subst.txt", "crlf.txt", "café.txt", "new\nline.txt"]) {
+      assert.ok(files.some((f) => f.endsWith(` ${name}`)), name);
+    }
+    assert.deepEqual(files, readFileSync(join(r.out, "tree-files.z"), "utf8").split("\0").filter(Boolean).sort(),
+      "every blob byte-identical: no substitution or eol conversion");
   } finally {
     rmSync(t.dir, { recursive: true, force: true });
   }
@@ -197,7 +208,7 @@ test("review-pr separates reviews from publication", () => {
     const h3 = t.commit();
     assert.equal(reviewPr(t, "changes-required").status, 0);
     assert.equal(calls(t).at(-1), `status state=failure ${h3}`);
-    const r3 = readFileSync(join(t.dir, "state", "pr-7.log"), "utf8").trim().split("\n")[2].split(" ")[2];
+    const r3 = readFileSync(join(stateOf(t), "pr-7.log"), "utf8").trim().split("\n")[2].split(" ")[2];
     assert.deepEqual(readdirSync(join(r3, "bundle", "previous-rounds")).sort(), ["round-1.json", "round-2-invalid.txt"]);
     assert.ok(existsSync(join(r3, "bundle", "issue-3.md")));
 
@@ -222,10 +233,26 @@ test("review-pr separates reviews from publication", () => {
     // Another PR with the same head SHA is reviewed independently.
     const other = reviewPr(t, "approve", {}, "8");
     assert.equal(other.status, 0, other.stderr);
-    assert.equal(readFileSync(join(t.dir, "state", "pr-8.log"), "utf8").trim().split(" ")[2].includes("/pr-8/"), true);
+    assert.equal(readFileSync(join(stateOf(t), "pr-8.log"), "utf8").trim().split(" ")[2].includes("/pr-8/"), true);
+
+    // A marker comment from anyone else does not suppress the real review comment.
+    const h6 = t.commit();
+    writeFileSync(join(t.gh, "bodies"), readFileSync(join(t.gh, "bodies"), "utf8") + JSON.stringify(
+      { user: { login: "someone-else" }, body: `<!-- codex-review pr=7 sha=${h6} round=6 -->` }) + "\n");
+    assert.equal(reviewPr(t, "approve", { REVIEW_EXTRA_ROUND: "1" }).status, 0);
+    assert.deepEqual(calls(t).slice(-2), [`comment ${h6}`, `status state=success ${h6}`]);
+
+    // A second upstream repository with the same PR number and state directory has its own history.
+    const repo2 = join(t.dir, "repo2");
+    sh(t.dir, "git", ["clone", "-q", "--bare", join(t.dir, "upstream.git"), join(t.dir, "upstream2.git")]);
+    sh(t.work, "git", ["push", "-qf", join(t.dir, "upstream2.git"), `${h6}:refs/pull/7/head`]);
+    sh(t.dir, "git", ["clone", "-q", "-o", "upstream", join(t.dir, "upstream2.git"), repo2]);
+    const second = reviewPr(t, "approve", { REVIEW_REPO: repo2 });
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(readdirSync(join(t.dir, "state", "repos")).length, 2);
 
     // A held lock blocks a concurrent invocation.
-    mkdirSync(join(t.dir, "state", "pr-7.lock"));
+    mkdirSync(join(stateOf(t), "pr-7.lock"));
     t.commit();
     assert.equal(reviewPr(t, "approve", { REVIEW_EXTRA_ROUND: "1" }).status, 6);
   } finally {

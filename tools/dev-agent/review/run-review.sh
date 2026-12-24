@@ -25,17 +25,24 @@ manifest() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sh
 rec start "$(date -u +%FT%TZ)"; rec candidate_sha "$S"; rec base_sha "$B"; rec round "$ROUND"
 rec tool_commit "$(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo unknown)"
 
-# Snapshot: exact tree, outside every worktree, full-file manifest, read-only. Not git archive: candidate
-# .gitattributes (export-ignore, export-subst) must not change what the reviewer sees.
-IDX=$(mktemp "${TMPDIR:-/tmp}/okp-review-index-XXXXXX"); rm -f "$IDX"
-GIT_INDEX_FILE=$IDX git -C "$REPO" read-tree "$S"
-GIT_INDEX_FILE=$IDX git -C "$REPO" -c core.autocrlf=false checkout-index -a --prefix="$SNAP/"
-rm -f "$IDX"
-# Verify: every regular file of the candidate tree is present with its exact blob, and nothing else.
-git -C "$REPO" ls-tree -r "$S" | awk '$1 ~ /^100/ {print $3 "\t" substr($0, index($0, "\t") + 1)}' | LC_ALL=C sort > "$OUT/tree-files.txt"
-(cd "$SNAP" && find . -type f | sed 's#^\./##' | LC_ALL=C sort > "$OUT/snap-paths.txt")
-(cd "$SNAP" && git hash-object --no-filters --stdin-paths < "$OUT/snap-paths.txt") | paste - "$OUT/snap-paths.txt" | LC_ALL=C sort > "$OUT/snap-files.txt"
-if ! cmp -s "$OUT/tree-files.txt" "$OUT/snap-files.txt"; then
+# Snapshot: exact tree, outside every worktree, full-file manifest, read-only. Raw blobs only: candidate
+# .gitattributes (export-ignore, export-subst, eol, filters) must not change what the reviewer sees.
+# Regular files are written byte for byte from their blobs; symlinks and submodules are not materialized.
+git -C "$REPO" ls-tree -r -z "$S" > "$OUT/tree.z"
+while IFS= read -r -d '' entry; do
+  meta=${entry%%$'\t'*}; path=${entry#*$'\t'}
+  read -r mode type blob <<<"$meta"
+  [[ $type == blob && $mode == 100* ]] || continue
+  mkdir -p "$SNAP/$(dirname -- "$path")"
+  git -C "$REPO" cat-file blob "$blob" > "$SNAP/$path"
+  [[ $mode == 100755 ]] && chmod +x "$SNAP/$path"
+  printf '%s %s\0' "$blob" "$path" >> "$OUT/tree-files.z"
+done < "$OUT/tree.z"
+: >> "$OUT/tree-files.z"
+# Verify: the snapshot holds exactly those files with exactly those blobs (NUL-delimited, binary-safe).
+(cd "$SNAP" && find . -type f -print0 | while IFS= read -r -d '' f; do
+  f=${f#./}; printf '%s %s\0' "$(git hash-object --no-filters -- "$f")" "$f"; done) > "$OUT/snap-files.z"
+if ! cmp -s <(tr '\0' '\n' < "$OUT/tree-files.z" | LC_ALL=C sort) <(tr '\0' '\n' < "$OUT/snap-files.z" | LC_ALL=C sort); then
   rec snapshot_tree_check MISMATCH; rec valid NO; echo "snapshot does not match candidate tree" >&2; echo "$OUT"; exit 1
 fi
 rec tree "$(git -C "$REPO" rev-parse "$S^{tree}")"; rec snapshot_tree_check match
