@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { expect } from "@playwright/test";
 
 function localDatabase(sql: string) {
@@ -28,14 +28,19 @@ const AUTH_CONTAINER = "supabase_auth_one-killer-party";
 // treats the address change as a network change: in-flight requests fail with
 // net::ERR_NETWORK_CHANGED (seen as pages that never hydrate, #90). Wait for that observable
 // interface state to settle instead of waiting for elapsed time.
+// The race exists only where this process (and Chromium) shares the network namespace that
+// holds the container's host-side interface: the dev container and CI. Elsewhere (for example
+// macOS, where Docker's interfaces live inside a Linux VM) Chromium cannot observe the change.
 function hostInterfaceSettled() {
+  if (!existsSync("/sys/class/net")) return true;
   const peer = execFileSync("docker", ["exec", AUTH_CONTAINER, "cat", "/sys/class/net/eth0/iflink"], {
     encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
   }).trim();
   const name = readdirSync("/sys/class/net").find((entry) => {
     try { return readFileSync(`/sys/class/net/${entry}/ifindex`, "utf8").trim() === peer; } catch { return false; }
   });
-  if (!name) return false;
+  // Auth is already healthy, so its interface exists; absent here means another namespace.
+  if (!name) return true;
   let ipv6Disabled = true;
   try { ipv6Disabled = readFileSync(`/proc/sys/net/ipv6/conf/${name}/disable_ipv6`, "utf8").trim() === "1"; } catch { /* no IPv6 */ }
   if (ipv6Disabled) return true;
