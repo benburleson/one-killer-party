@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Independent review of one exact candidate SHA by a read-only, ephemeral Codex session.
 # Usage: run-review.sh <repo> <candidate-sha> <base-sha> <round> <evidence-dir>
-# Prints the record directory on the last line. Exit 0 only for a valid review (any verdict).
+# Prints the record directory on the last line. Exit 0: valid review (any verdict); 1: invalid review (recorded);
+# 2: not started (usage error or record already reserved; nothing recorded).
 # Serialization: no implementation session may run during this script (supervisor's responsibility).
 set -euo pipefail
 REPO=$1; S=$2; B=$3; ROUND=$4; EV=$5
@@ -24,9 +25,20 @@ manifest() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sh
 rec start "$(date -u +%FT%TZ)"; rec candidate_sha "$S"; rec base_sha "$B"; rec round "$ROUND"
 rec tool_commit "$(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo unknown)"
 
-# Snapshot: exact tree, outside every worktree, full-file manifest, read-only.
-git -C "$REPO" archive "$S" | tar -x -C "$SNAP"
-rec tree "$(git -C "$REPO" rev-parse "$S^{tree}")"
+# Snapshot: exact tree, outside every worktree, full-file manifest, read-only. Not git archive: candidate
+# .gitattributes (export-ignore, export-subst) must not change what the reviewer sees.
+IDX=$(mktemp "${TMPDIR:-/tmp}/okp-review-index-XXXXXX"); rm -f "$IDX"
+GIT_INDEX_FILE=$IDX git -C "$REPO" read-tree "$S"
+GIT_INDEX_FILE=$IDX git -C "$REPO" -c core.autocrlf=false checkout-index -a --prefix="$SNAP/"
+rm -f "$IDX"
+# Verify: every regular file of the candidate tree is present with its exact blob, and nothing else.
+git -C "$REPO" ls-tree -r "$S" | awk '$1 ~ /^100/ {print $3 "\t" substr($0, index($0, "\t") + 1)}' | LC_ALL=C sort > "$OUT/tree-files.txt"
+(cd "$SNAP" && find . -type f | sed 's#^\./##' | LC_ALL=C sort > "$OUT/snap-paths.txt")
+(cd "$SNAP" && git hash-object --no-filters --stdin-paths < "$OUT/snap-paths.txt") | paste - "$OUT/snap-paths.txt" | LC_ALL=C sort > "$OUT/snap-files.txt"
+if ! cmp -s "$OUT/tree-files.txt" "$OUT/snap-files.txt"; then
+  rec snapshot_tree_check MISMATCH; rec valid NO; echo "snapshot does not match candidate tree" >&2; echo "$OUT"; exit 1
+fi
+rec tree "$(git -C "$REPO" rev-parse "$S^{tree}")"; rec snapshot_tree_check match
 manifest "$SNAP" > "$OUT/manifest-pre.txt"
 chmod -R a-w "$SNAP"
 rec manifest_sha256 "$(sha < "$OUT/manifest-pre.txt")"
