@@ -23,8 +23,7 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3000",
     browserName: "chromium",
-    // Integration traces stay local (CI artifact allowlist unchanged; off in CI).
-    trace: integration && process.env.CI ? "off" : "retain-on-failure",
+    trace: integration ? "off" : "retain-on-failure",
     screenshot: "off",
     video: "off",
   },
