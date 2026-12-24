@@ -44,6 +44,7 @@ export async function createPartyButton(page: Page) {
 
 export async function verifiedSubmit(page: Page, label: string) {
   const submit = page.getByRole("button", { name: label });
+  await hydrated(page);
   await expect(submit, `Local form "${label}" did not become ready`).toBeEnabled({ timeout: 30_000 });
   await submit.click();
 }
@@ -52,6 +53,7 @@ export async function verifiedSubmit(page: Page, label: string) {
 export async function requestMagicLink(page: Page) {
   const mailbox = `host-${randomUUID()}@example.test`;
   await page.goto("/host");
+  await hydrated(page);
   await page.getByLabel("Email address").fill(mailbox);
   await verifiedSubmit(page, "Send sign-in link");
   await expect(page.getByText("If sign-in is available, check your email for a link.")).toBeVisible();
