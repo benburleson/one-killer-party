@@ -21,12 +21,24 @@ export function safeFailure(text: unknown) {
   return typeof text === "string" && /^net::ERR_[A-Z0-9_]{1,64}$/.test(text) ? text : "(other failure)";
 }
 
-// Route template: keep only fixed lowercase words (and API versions such as v1); any other
-// segment (identifiers, codes, file names, tokens) becomes ":value". No query or fragment.
+// Route template: only segments from this explicit list of static app, Next.js and local
+// Supabase path words are kept; every other segment (identifiers, codes, names, file names,
+// tokens) becomes ":value". No query or fragment.
+const STATIC_SEGMENTS = new Set([
+  // App routes (src/app, excluding dynamic [segments]).
+  "api", "auth", "callback", "dossier", "host", "join", "lobby", "own-content", "public-content",
+  "publisher-verification", "sync",
+  // Next.js assets.
+  "_next", "static", "chunks", "media", "css", "image", "data",
+  // Local Supabase services.
+  "v1", "health", "token", "verify", "user", "otp", "logout", "settings", "rest", "rpc", "realtime",
+  "websocket",
+]);
+
 export function safeRoute(url: unknown) {
   let pathname: string;
   try { pathname = new URL(String(url)).pathname; } catch { return "(invalid url)"; }
   const segments = pathname.split("/").filter(Boolean).map((segment) =>
-    /^(?:_?[a-z]{1,24}(?:-[a-z]{1,24}){0,3}|v[0-9])$/.test(segment) ? segment : ":value");
+    STATIC_SEGMENTS.has(segment) ? segment : ":value");
   return `/${segments.join("/")}`;
 }
