@@ -259,7 +259,7 @@ test("review-pr separates reviews from publication", () => {
     assert.equal(readdirSync(join(t.dir, "state", "repos")).length, 2);
 
     // A held lock blocks a concurrent invocation.
-    mkdirSync(join(stateOf(t), "pr-7.lock"));
+    writeFileSync(join(stateOf(t), "pr-7.lock"), "12345\n");
     t.commit();
     assert.equal(reviewPr(t, "approve", { REVIEW_EXTRA_ROUND: "1" }).status, 6);
   } finally {

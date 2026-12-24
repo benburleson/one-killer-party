@@ -14,7 +14,8 @@ RECORDS=${REVIEW_RECORDS:-$HOME/.local/state/okp-review/records}
 [[ $S =~ ^[0-9a-f]{40}$ && $B =~ ^[0-9a-f]{40}$ ]] || { echo "full 40-character SHAs required" >&2; exit 2; }
 OUT=$RECORDS/$S-r$ROUND
 mkdir -p "$RECORDS"
-mkdir "$OUT" 2>/dev/null || { echo "record already exists: $OUT" >&2; exit 2; }   # atomic reservation
+# Atomic reservation: bash's noclobber redirection opens with O_EXCL; mkdir binaries differ in race behavior.
+{ ( set -C; : > "$OUT.reserved" ) && mkdir "$OUT"; } 2>/dev/null || { echo "record already exists: $OUT" >&2; exit 2; }
 SNAP=$(mktemp -d "${TMPDIR:-/tmp}/okp-review-snap-XXXXXX")
 cleanup() { chmod -R u+w "$SNAP" 2>/dev/null || true; rm -rf "$SNAP"; }
 trap cleanup EXIT

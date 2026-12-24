@@ -21,8 +21,8 @@ CONTEXT=codex-review
 mkdir -p "$REVIEW_RECORDS"; touch "$INDEX"
 
 # One invocation per PR at a time: round allocation, review and publication are serialized.
-LOCK=$STATE/pr-$N.lock
-mkdir "$LOCK" 2>/dev/null || { echo "another review of PR #$N is running ($LOCK)" >&2; exit 6; }
+LOCK=$STATE/pr-$N.lock   # O_EXCL via bash noclobber; removed on exit
+( set -C; echo $$ > "$LOCK" ) 2>/dev/null || { echo "another review of PR #$N is running ($LOCK)" >&2; exit 6; }
 EV=""; trap 'rm -rf "$LOCK" ${EV:+"$EV"}' EXIT
 
 pr=$(gh pr view "$N" -R "$SLUG" --json state,headRefOid,baseRefName,body,closingIssuesReferences)
