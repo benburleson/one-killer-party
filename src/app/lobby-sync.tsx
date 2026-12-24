@@ -127,7 +127,7 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
   const [validatedVersion, setValidatedVersion] = useState<number | null>(null);
   const [reconciliation, setReconciliation] = useState(0);
   const [context, setContext] = useState<string | null>(null);
-  const { reconnecting } = useLobbySync(
+  const { reconnecting, refresh } = useLobbySync(
     `/host/${partyId}/sync`,
     (data) => {
       if (!data || typeof data !== "object" || !("version" in data) ||
@@ -151,6 +151,13 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
     () => router.refresh(),
     () => { setValidatedVersion(null); setContext(null); },
   );
+  // A new server version arrives unvalidated; check it now instead of waiting for the next poll.
+  const shownVersion = useRef(version);
+  useEffect(() => {
+    if (shownVersion.current === version) return;
+    shownVersion.current = version;
+    refresh();
+  }, [version, refresh]);
   return <>
     {reconnecting && <p role="status" className="mt-2 text-sm">Reconnecting to the lobby…</p>}
     {readiness && <StartReadiness key={version} readiness={readiness} validated={validatedVersion === version} />}

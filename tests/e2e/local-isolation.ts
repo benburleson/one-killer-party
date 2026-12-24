@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import { expect } from "@playwright/test";
 
 function localDatabase(sql: string) {
@@ -20,12 +21,38 @@ function localDatabase(sql: string) {
   ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
+const AUTH_CONTAINER = "supabase_auth_one-killer-party";
+
+// Restarting a container replaces its host-side veth. The kernel assigns that interface's IPv6
+// link-local address about a second later, after the service is already healthy, and Chromium
+// treats the address change as a network change: in-flight requests fail with
+// net::ERR_NETWORK_CHANGED (seen as pages that never hydrate, #90). Wait for that observable
+// interface state to settle instead of waiting for elapsed time.
+function hostInterfaceSettled() {
+  const peer = execFileSync("docker", ["exec", AUTH_CONTAINER, "cat", "/sys/class/net/eth0/iflink"], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+  const name = readdirSync("/sys/class/net").find((entry) => {
+    try { return readFileSync(`/sys/class/net/${entry}/ifindex`, "utf8").trim() === peer; } catch { return false; }
+  });
+  if (!name) return false;
+  let ipv6Disabled = true;
+  try { ipv6Disabled = readFileSync(`/proc/sys/net/ipv6/conf/${name}/disable_ipv6`, "utf8").trim() === "1"; } catch { /* no IPv6 */ }
+  if (ipv6Disabled) return true;
+  const TENTATIVE = 0x40;
+  return readFileSync("/proc/net/if_inet6", "utf8").split("\n").some((line) => {
+    const [, index, , scope, flags, device] = line.trim().split(/\s+/);
+    return device === name && parseInt(index, 16) === Number(peer) && scope === "20" &&
+      (parseInt(flags, 16) & TENTATIVE) === 0;
+  });
+}
+
 // Both projects run serially. Reset shared loopback buckets only between tests,
 // never between the concurrent admissions; Production limits remain unchanged.
 export async function isolateLocalRateLimits() {
   localDatabase("DELETE FROM public.lobby_rate_limits");
   // GoTrue's anonymous sign-in buckets are in memory, not lobby_rate_limits.
-  execFileSync("docker", ["restart", "supabase_auth_one-killer-party"], {
+  execFileSync("docker", ["restart", AUTH_CONTAINER], {
     stdio: ["ignore", "ignore", "ignore"],
   });
   await expect.poll(async () => {
@@ -38,6 +65,9 @@ export async function isolateLocalRateLimits() {
       return false;
     }
   }, { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => {
+    try { return hostInterfaceSettled(); } catch { return false; }
+  }, { message: "Auth container network did not settle after restart", timeout: 30_000 }).toBe(true);
 }
 
 export function localJoinRateLimited() {
