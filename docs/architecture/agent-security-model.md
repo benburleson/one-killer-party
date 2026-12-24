@@ -9,7 +9,7 @@ Owner approves milestone objective, scope and budget. Routine code, architecture
 ## Separation and enforcement
 
 - Implementation identity: scoped branches, issues and PR writes; no protected branch bypass, review check authority, production credentials or policy administration.
-- Review identity: repository reads and trusted review check publishing through an adapter; model itself read-only, no release or code-write credentials. Required check must be bound to its expected GitHub App and exact candidate; verify actual ruleset capability in AW3.
+- Review identity: repository reads and trusted review check publishing through an adapter; model itself read-only, no release or code-write credentials. While merges are human owner actions, the review runs in the agent account in supervised sessions: Claude implements, a separate read-only Codex session reviews the exact immutable candidate, and the machine user posts the result to the PR as a comment and an informational commit status; the owner's approval and merge remain the gate. Before automatic merge (AW6), the review result must become a required check bound to its expected GitHub App and exact candidate; verify actual ruleset capability then.
 - Release identity: only trusted workflow/controller, narrowly scoped merge and environment-specific migration/deploy credentials, no bypass. Verify authorization, required checks, candidate provenance and release lock before dispatch and at execution.
 - Owner identity: independent approval for restricted actions and changes to authority. Verify authenticated actor and exact scope; approvals cannot be inferred from text or model outputs. Revocation prevents further dispatch.
 
