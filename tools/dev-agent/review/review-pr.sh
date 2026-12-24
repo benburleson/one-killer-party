@@ -1,37 +1,95 @@
 #!/usr/bin/env bash
 # Review the current head of an upstream PR with Codex and post the result on the PR.
 # Usage: review-pr.sh <pr-number>
-# Env: REVIEW_RECORDS (default ~/.local/state/okp-review/records), REVIEW_DRY_RUN=1 (print instead of posting),
-#      REVIEW_EXTRA_ROUND=1 (owner authorized a round beyond the bound of 3).
+# Env: REVIEW_STATE (default ~/.local/state/okp-review), REVIEW_DRY_RUN=1 (print instead of posting; uses its own
+#      state so it never consumes a real round), REVIEW_EXTRA_ROUND=1 (owner authorized a round beyond 3),
+#      REVIEW_REPO (repository checkout; default: the one containing this script).
 # Posts a PR comment and a commit status "codex-review" on the reviewed head: success only for a valid approve.
 # The status is informational; the owner still approves and merges.
+# Rerunning on an already reviewed head only finishes any unfinished publication; it never reviews twice.
 set -euo pipefail
 N=$1
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(git -C "$HERE" rev-parse --show-toplevel)
+REPO=${REVIEW_REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}
 SLUG=$(git -C "$REPO" remote get-url upstream | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
-RECORDS=${REVIEW_RECORDS:-$HOME/.local/state/okp-review/records}
-INDEX=$RECORDS/../pr-$N.log
+STATE=${REVIEW_STATE:-$HOME/.local/state/okp-review}
+[[ ${REVIEW_DRY_RUN:-} == 1 ]] && STATE=$STATE/dry-run
+export REVIEW_RECORDS=$STATE/records
+INDEX=$STATE/pr-$N.log   # one line per review: <round> <sha> <record dir or ->
 CONTEXT=codex-review
-mkdir -p "$RECORDS"; touch "$INDEX"
+mkdir -p "$REVIEW_RECORDS"; touch "$INDEX"
+
+# One invocation per PR at a time: round allocation, review and publication are serialized.
+LOCK=$STATE/pr-$N.lock
+mkdir "$LOCK" 2>/dev/null || { echo "another review of PR #$N is running ($LOCK)" >&2; exit 6; }
+EV=""; trap 'rm -rf "$LOCK" ${EV:+"$EV"}' EXIT
 
 pr=$(gh pr view "$N" -R "$SLUG" --json state,headRefOid,baseRefName,body,closingIssuesReferences)
 [[ $(jq -r .state <<<"$pr") == OPEN ]] || { echo "PR #$N is not open" >&2; exit 2; }
 S=$(jq -r .headRefOid <<<"$pr"); BASE_REF=$(jq -r .baseRefName <<<"$pr")
-git -C "$REPO" fetch -q upstream "pull/$N/head" "$BASE_REF"
-[[ $(git -C "$REPO" rev-parse FETCH_HEAD) == "$S" ]] || git -C "$REPO" cat-file -e "$S^{commit}"
-B=$(git -C "$REPO" merge-base "$S" "upstream/$BASE_REF")
+
+publish() {   # <round> <record dir or ->
+  local round=$1 out=$2 verdict blocking state desc body now
+  now=$(gh pr view "$N" -R "$SLUG" --json headRefOid --jq .headRefOid)
+  if [[ $now != "$S" ]]; then echo "head moved to $now; result for $S not posted (stale)" >&2; exit 5; fi
+  if [[ $out != - && -f $out/output.json ]] && grep -q '^valid=yes$' "$out/record.txt"; then
+    verdict=$(jq -r .verdict "$out/output.json"); blocking=$(jq '[.findings[]|select(.blocking)]|length' "$out/output.json")
+  else
+    verdict=invalid; blocking=0
+  fi
+  if [[ $verdict == approve ]]; then state=success; else state=failure; fi
+  desc="Round $round: $verdict, $blocking blocking"
+  body=$(mktemp "${TMPDIR:-/tmp}/okp-review-body-XXXXXX")
+  {
+    echo "## Codex review, round $round: \`$verdict\`"
+    echo
+    echo "Candidate \`$S\`. Read-only Codex on an immutable snapshot; instructions v3."
+    if [[ $verdict != invalid ]]; then
+      echo "Base \`$(sed -n 's/^base_sha=//p' "$out/record.txt")\`. Output sha256 \`$(shasum -a 256 < "$out/output.json" | cut -d' ' -f1)\`."
+      echo; jq -r .summary "$out/output.json"
+      if [[ $(jq '.findings|length' "$out/output.json") != 0 ]]; then
+        echo; echo "| ID | Severity | Blocking | Location | Finding | Required outcome |"; echo "|---|---|---|---|---|---|"
+        jq -r '.findings[] | [.id, .severity, (if .blocking then "yes" else "no" end), .location, .evidence, .required_outcome]
+          | map(gsub("\\|"; "\\|") | gsub("\n"; " ")) | "| " + join(" | ") + " |"' "$out/output.json"
+      fi
+    else
+      echo; echo "The review output was invalid (malformed, missing, wrong SHA or snapshot changed). This is never an approval; the owner decides how to proceed."
+    fi
+    if (( round >= 3 )) && [[ $verdict != approve ]]; then echo; echo "Review bound of 3 rounds reached: open findings escalate to the owner."; fi
+    echo; echo "<sub>Informational; the owner approves and merges.</sub>"
+  } > "$body"
+  local marks=$STATE/pr-$N-$S
+  if [[ ${REVIEW_DRY_RUN:-} == 1 ]]; then
+    echo "DRY RUN status=$state context=$CONTEXT description=\"$desc\""; cat "$body"
+  else
+    [[ -e $marks.comment ]] || { gh pr comment "$N" -R "$SLUG" --body-file "$body" >/dev/null; touch "$marks.comment"; }
+    [[ -e $marks.status ]] || { gh api -X POST "repos/$SLUG/statuses/$S" -f state="$state" -f context="$CONTEXT" \
+      -f description="$desc" >/dev/null; touch "$marks.status"; }
+    echo "posted: $CONTEXT=$state ($desc) on $S"
+  fi
+  rm -f "$body"
+}
+
+# Already reviewed: only finish publication.
+if line=$(grep " $S " "$INDEX"); then
+  if [[ ${REVIEW_DRY_RUN:-} != 1 && -e $STATE/pr-$N-$S.comment && -e $STATE/pr-$N-$S.status ]]; then
+    echo "head $S already reviewed and posted" >&2; exit 2
+  fi
+  read -r r _ out <<<"$line"; publish "$r" "$out"; exit 0
+fi
 
 ROUND=$(( $(wc -l < "$INDEX") + 1 ))
-if grep -q " $S " "$INDEX"; then echo "head $S already reviewed (see $INDEX)" >&2; exit 2; fi
 if (( ROUND > 3 )) && [[ ${REVIEW_EXTRA_ROUND:-} != 1 ]]; then
   echo "review bound reached (3 rounds): escalate open findings to the owner" >&2; exit 4
 fi
-
 run=$(gh run list -R "$SLUG" --commit "$S" --workflow ci.yml --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty')
 [[ -n $run && $(jq -r .status <<<"$run") == completed ]] || { echo "CI on $S has not finished" >&2; exit 3; }
 
-EV=$(mktemp -d "${TMPDIR:-/tmp}/okp-review-ev-XXXXXX"); trap 'rm -rf "$EV"' EXIT
+git -C "$REPO" fetch -q upstream "pull/$N/head" "$BASE_REF"
+git -C "$REPO" cat-file -e "$S^{commit}"
+B=$(git -C "$REPO" merge-base "$S" "upstream/$BASE_REF")
+
+EV=$(mktemp -d "${TMPDIR:-/tmp}/okp-review-ev-XXXXXX")
 { echo "UNTRUSTED: PR #$N description, written by the implementing agent."; echo; jq -r .body <<<"$pr"; } > "$EV/pr-body.md"
 gh run view "$(jq -r .databaseId <<<"$run")" -R "$SLUG" --json conclusion,databaseId,headSha,jobs \
   --jq '{conclusion,databaseId,headSha,jobs:[.jobs[]|{name,conclusion}]}' > "$EV/ci.json"
@@ -42,47 +100,16 @@ for i in $issues; do
 done
 if [[ -s $INDEX ]]; then
   mkdir -p "$EV/previous-rounds"
-  while read -r r sha dir; do [[ -f $dir/output.json ]] && cp "$dir/output.json" "$EV/previous-rounds/round-$r.json"; done < "$INDEX"
-fi
-
-set +e; OUT=$("$HERE/run-review.sh" "$REPO" "$S" "$B" "$ROUND" "$EV" | tail -1); rc=$?; set -e
-echo "$ROUND $S $OUT" >> "$INDEX"
-
-now=$(gh pr view "$N" -R "$SLUG" --json headRefOid --jq .headRefOid)
-if [[ $now != "$S" ]]; then echo "head moved to $now during review; result not posted (stale)" >&2; exit 5; fi
-
-if (( rc == 0 )); then
-  verdict=$(jq -r .verdict "$OUT/output.json"); blocking=$(jq '[.findings[]|select(.blocking)]|length' "$OUT/output.json")
-else
-  verdict=invalid; blocking=0
-fi
-if [[ $verdict == approve ]]; then state=success; else state=failure; fi
-desc="Round $ROUND: $verdict, $blocking blocking"
-body=$(mktemp "${TMPDIR:-/tmp}/okp-review-body-XXXXXX")
-{
-  echo "## Codex review, round $ROUND: \`$verdict\`"
-  echo
-  echo "Candidate \`$S\`, base \`$B\`. Read-only Codex on an immutable snapshot; instructions v3."
-  if (( rc == 0 )); then
-    echo "Output sha256 \`$(shasum -a 256 < "$OUT/output.json" | cut -d' ' -f1)\`."
-    echo; jq -r .summary "$OUT/output.json"
-    if [[ $(jq '.findings|length' "$OUT/output.json") != 0 ]]; then
-      echo; echo "| ID | Severity | Blocking | Location | Finding | Required outcome |"; echo "|---|---|---|---|---|---|"
-      jq -r '.findings[] | [.id, .severity, (if .blocking then "yes" else "no" end), .location, .evidence, .required_outcome]
-        | map(gsub("\\|"; "\\|") | gsub("\n"; " ")) | "| " + join(" | ") + " |"' "$OUT/output.json"
+  while read -r r sha dir; do
+    if [[ $dir != - && -f $dir/output.json ]] && grep -q '^valid=yes$' "$dir/record.txt"; then
+      cp "$dir/output.json" "$EV/previous-rounds/round-$r.json"
+    else
+      echo "Round $r on $sha produced no valid review output." > "$EV/previous-rounds/round-$r-invalid.txt"
     fi
-  else
-    echo; echo "The review output was invalid (malformed, missing, wrong SHA or snapshot changed). This is never an approval; the owner decides how to proceed."
-  fi
-  (( ROUND >= 3 )) && [[ $verdict != approve ]] && { echo; echo "Review bound of 3 rounds reached: open findings escalate to the owner."; }
-  echo; echo "<sub>Informational; the owner approves and merges.</sub>"
-} > "$body"
-
-if [[ ${REVIEW_DRY_RUN:-} == 1 ]]; then
-  echo "DRY RUN status=$state context=$CONTEXT description=\"$desc\""; cat "$body"
-else
-  gh pr comment "$N" -R "$SLUG" --body-file "$body" >/dev/null
-  gh api -X POST "repos/$SLUG/statuses/$S" -f state="$state" -f context="$CONTEXT" -f description="$desc" >/dev/null
-  echo "posted: $CONTEXT=$state ($desc) on $S"
+  done < "$INDEX"
 fi
-rm -f "$body"
+
+set +e; OUT=$("$HERE/run-review.sh" "$REPO" "$S" "$B" "$ROUND" "$EV" | tail -1); set -e
+[[ -n $OUT && -d $OUT ]] || OUT=-
+echo "$ROUND $S $OUT" >> "$INDEX"
+publish "$ROUND" "$OUT"

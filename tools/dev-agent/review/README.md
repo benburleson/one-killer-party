@@ -18,8 +18,10 @@ What it does, in order:
    manifest, and runs Codex read-only and ephemeral with stdin closed. Codex gets the fixed instructions
    (`instructions-v3.md`) and schema. Invalid output is rerun once; it never counts as approval. A changed
    snapshot invalidates the review.
-4. Does not post if the PR head moved during the review.
+4. Does not post if the PR head moved during the review. Rerunning on a reviewed head only finishes an
+   interrupted publication (comment, then status), never a second review. One invocation per PR at a time.
 
-Records stay local, outside the repository (`REVIEW_RECORDS`, default `~/.local/state/okp-review/records`).
+Records and state stay local, outside the repository (`REVIEW_STATE`, default `~/.local/state/okp-review`).
+Dry runs use separate state, so they never consume a real round.
 Run it from an up-to-date `main` checkout, with no implementation session running.
 Owner override: the owner merges; the agent records that as owner-accepted, not reviewer-approved.

@@ -12,8 +12,8 @@ CODEX=${CODEX:-codex}
 RECORDS=${REVIEW_RECORDS:-$HOME/.local/state/okp-review/records}
 [[ $S =~ ^[0-9a-f]{40}$ && $B =~ ^[0-9a-f]{40}$ ]] || { echo "full 40-character SHAs required" >&2; exit 2; }
 OUT=$RECORDS/$S-r$ROUND
-[[ -e $OUT ]] && { echo "record already exists: $OUT" >&2; exit 2; }
-mkdir -p "$OUT"
+mkdir -p "$RECORDS"
+mkdir "$OUT" 2>/dev/null || { echo "record already exists: $OUT" >&2; exit 2; }   # atomic reservation
 SNAP=$(mktemp -d "${TMPDIR:-/tmp}/okp-review-snap-XXXXXX")
 cleanup() { chmod -R u+w "$SNAP" 2>/dev/null || true; rm -rf "$SNAP"; }
 trap cleanup EXIT
@@ -50,11 +50,21 @@ attempt() {
   "$CODEX" exec -s read-only --ephemeral --skip-git-repo-check --output-schema "$SCHEMA" -C "$SNAP" \
     --json -o "$OUT/output.json" "$PROMPT" < /dev/null > "$OUT/events-$1.jsonl" 2> "$OUT/stderr-$1.txt"
 }
+# Full check against schema-v1.json (exact keys and types), then SHA, version and approval consistency.
 valid() {
-  jq -e --arg s "$S" --arg b "$B" --arg iv "$IV" '
-    .review_type=="implementation" and .candidate_sha==$s and .base_sha==$b and .instructions_version==$iv
-    and (.verdict|IN("approve","changes_required","escalate")) and (.findings|type=="array")
-    and ((.verdict!="approve") or ([.findings[]|select(.blocking)]|length==0))' "$OUT/output.json" >/dev/null 2>&1
+  jq -e -s --arg s "$S" --arg b "$B" --arg iv "$IV" '
+    def str: type == "string";
+    def finding: type == "object"
+      and (keys == ["blocking","category","evidence","id","location","required_outcome","severity"])
+      and (.id|str) and (.category|str) and (.location|str) and (.evidence|str) and (.required_outcome|str)
+      and (.severity|IN("critical","high","medium","low")) and (.blocking|type == "boolean");
+    length == 1 and (.[0] | type == "object"
+      and (keys == ["base_sha","candidate_sha","findings","instructions_version","review_type","summary","verdict"])
+      and .review_type == "implementation" and .candidate_sha == $s and .base_sha == $b
+      and .instructions_version == $iv and (.summary|str)
+      and (.verdict|IN("approve","changes_required","escalate"))
+      and (.findings|type == "array" and all(.[]; finding))
+      and ((.verdict != "approve") or ([.findings[]|select(.blocking)]|length == 0)))' "$OUT/output.json" >/dev/null 2>&1
 }
 ok=0
 for a in 1 2; do   # rerun once on malformed, missing or failed output

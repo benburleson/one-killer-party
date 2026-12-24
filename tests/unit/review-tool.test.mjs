@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-// tools/dev-agent/review/run-review.sh with a fake codex: only a valid, SHA-bound output is accepted,
-// one rerun on invalid output, and codex always runs with stdin closed.
-const RUN = resolve("tools/dev-agent/review/run-review.sh");
+// tools/dev-agent/review with fake codex and gh binaries: only a schema-valid, SHA-bound output is accepted,
+// invalid output is rerun once and never approves, codex runs with stdin closed, records are reserved atomically,
+// and review-pr.sh keeps reviews separate from publication.
+const TOOL = resolve("tools/dev-agent/review");
 
 const FAKE_CODEX = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -18,73 +19,178 @@ const s = /candidate_sha=([0-9a-f]{40})/.exec(prompt)[1];
 const b = /base_sha=([0-9a-f]{40})/.exec(prompt)[1];
 const stdin = fs.fstatSync(0), devnull = fs.statSync("/dev/null");
 if (stdin.rdev !== devnull.rdev || !stdin.isCharacterDevice()) { console.error("stdin not closed"); process.exit(9); }
-const count = (process.env.FAKE_COUNT && fs.existsSync(process.env.FAKE_COUNT) ? Number(fs.readFileSync(process.env.FAKE_COUNT, "utf8")) : 0) + 1;
-if (process.env.FAKE_COUNT) fs.writeFileSync(process.env.FAKE_COUNT, String(count));
+const countFile = process.env.FAKE_COUNT;
+const count = (countFile && fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) : 0) + 1;
+if (countFile) fs.writeFileSync(countFile, String(count));
+if (process.env.FAKE_SLEEP) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SLEEP));
 const mode = process.env.FAKE_MODE === "malformed-once" ? (count === 1 ? "malformed" : "approve") : process.env.FAKE_MODE;
+const finding = { id: "F1", severity: "high", category: "correctness", blocking: true, location: "a", evidence: "b", required_outcome: "c" };
 const review = { review_type: "implementation", candidate_sha: s, base_sha: b, instructions_version: "v3",
   verdict: "approve", summary: "ok", findings: [] };
+const outputs = {
+  approve: review,
+  "changes-required": { ...review, verdict: "changes_required", findings: [finding] },
+  "wrong-sha": { ...review, candidate_sha: b },
+  "approve-with-blocker": { ...review, findings: [finding] },
+  "no-summary": (({ summary, ...rest }) => rest)(review),
+  "empty-finding": { ...review, findings: [{}] },
+  "wrong-type": { ...review, verdict: "changes_required", findings: [{ ...finding, blocking: "yes" }] },
+  "extra-key": { ...review, extra: true },
+};
 if (mode === "malformed") fs.writeFileSync(out, "not json");
-else if (mode === "wrong-sha") fs.writeFileSync(out, JSON.stringify({ ...review, candidate_sha: b }));
-else if (mode === "approve-with-blocker") fs.writeFileSync(out, JSON.stringify({ ...review, findings: [
-  { id: "F1", severity: "high", category: "correctness", blocking: true, location: "a", evidence: "b", required_outcome: "c" }] }));
-else if (mode === "missing") {}
-else fs.writeFileSync(out, JSON.stringify(review));
+else if (mode === "two-documents") fs.writeFileSync(out, JSON.stringify(review) + JSON.stringify(review));
+else if (mode !== "missing") fs.writeFileSync(out, JSON.stringify(outputs[mode]));
 `;
+
+// Minimal gh: PR head from a file, completed CI, one linked issue; comment/status calls are logged and can fail.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+const d = process.env.FAKE_GH_DIR, a = process.argv.slice(2), log = (l) => fs.appendFileSync(d + "/calls", l + "\\n");
+const head = fs.readFileSync(d + "/head", "utf8").trim();
+const jq = a.includes("--jq") ? a[a.indexOf("--jq") + 1] : "";
+if (a[0] === "pr" && a[1] === "view") {
+  if (jq === ".headRefOid") console.log(head);
+  else console.log(JSON.stringify({ state: "OPEN", headRefOid: head, baseRefName: "main", body: "Fixes #3", closingIssuesReferences: [] }));
+} else if (a[0] === "run" && a[1] === "list") console.log(JSON.stringify({ databaseId: 1, status: "completed", conclusion: "success" }));
+else if (a[0] === "run" && a[1] === "view") console.log(JSON.stringify({ conclusion: "success", databaseId: 1, headSha: head, jobs: [] }));
+else if (a[0] === "issue" && a[1] === "view") console.log("# Issue #3: t\\n\\nbody");
+else if (a[0] === "pr" && a[1] === "comment") { if (fs.existsSync(d + "/fail-comment")) process.exit(1); log("comment " + head); }
+else if (a[0] === "api") { if (fs.existsSync(d + "/fail-status")) process.exit(1); log("status " + a.find((x) => x.startsWith("state=")) + " " + head); }
+else { console.error("unexpected gh " + a.join(" ")); process.exit(2); }
+`;
+
+function sh(cwd, cmd, args) {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "review-tool-"));
-  const repo = join(dir, "repo");
-  mkdirSync(repo);
-  const git = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" }).stdout.trim();
-  git("init", "-q");
-  git("config", "user.email", "test@example.test"); git("config", "user.name", "test");
-  writeFileSync(join(repo, "a.txt"), "one\n"); git("add", "."); git("commit", "-qm", "base");
-  const base = git("rev-parse", "HEAD");
-  writeFileSync(join(repo, "a.txt"), "two\n"); git("commit", "-qam", "candidate");
-  const head = git("rev-parse", "HEAD");
+  const work = join(dir, "work"), upstream = join(dir, "upstream.git"), repo = join(dir, "repo");
+  mkdirSync(work);
+  sh(work, "git", ["init", "-q", "-b", "main"]);
+  sh(work, "git", ["config", "user.email", "test@example.test"]); sh(work, "git", ["config", "user.name", "test"]);
+  writeFileSync(join(work, "a.txt"), "one\n"); sh(work, "git", ["add", "."]); sh(work, "git", ["commit", "-qm", "base"]);
+  const base = sh(work, "git", ["rev-parse", "HEAD"]);
+  sh(dir, "git", ["init", "-q", "--bare", upstream]);
+  sh(work, "git", ["push", "-q", upstream, "main"]);
+  sh(dir, "git", ["clone", "-q", "-o", "upstream", upstream, repo]);
   const bin = join(dir, "bin"); mkdirSync(bin);
   writeFileSync(join(bin, "codex"), FAKE_CODEX); chmodSync(join(bin, "codex"), 0o755);
+  writeFileSync(join(bin, "gh"), FAKE_GH); chmodSync(join(bin, "gh"), 0o755);
+  const gh = join(dir, "gh"); mkdirSync(gh); writeFileSync(join(gh, "calls"), "");
   const ev = join(dir, "ev"); mkdirSync(ev); writeFileSync(join(ev, "issue-1.md"), "# Issue\n");
-  return { dir, repo, base, head, ev, bin };
+  let n = 0;
+  const commit = () => {   // new PR head, published as refs/pull/7/head
+    writeFileSync(join(work, "a.txt"), `change ${++n}\n`); sh(work, "git", ["commit", "-qam", `c${n}`]);
+    const head = sh(work, "git", ["rev-parse", "HEAD"]);
+    sh(work, "git", ["push", "-qf", upstream, `${head}:refs/pull/7/head`]);
+    writeFileSync(join(gh, "head"), head);
+    return head;
+  };
+  return { dir, work, repo, base, bin, gh, ev, commit };
 }
 
-function review(t, mode, round = 1) {
-  const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}`, FAKE_MODE: mode,
-    FAKE_COUNT: join(t.dir, `count-${round}`), REVIEW_RECORDS: join(t.dir, "records") };
-  const run = spawnSync("bash", [RUN, t.repo, t.head, t.base, String(round), t.ev], { encoding: "utf8", env });
-  const out = run.stdout.trim().split("\n").at(-1);
-  const record = Object.fromEntries(readFileSync(join(out, "record.txt"), "utf8").trim().split("\n")
+function record(out) {
+  return Object.fromEntries(readFileSync(join(out, "record.txt"), "utf8").trim().split("\n")
     .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
-  return { status: run.status, record, out };
 }
 
-test("review tool accepts only valid, SHA-bound output", () => {
+function runReview(t, head, mode, round, extra = {}) {
+  const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}`, FAKE_MODE: mode,
+    FAKE_COUNT: join(t.dir, `count-${round}`), REVIEW_RECORDS: join(t.dir, "records"), ...extra };
+  const r = spawnSync("bash", [join(TOOL, "run-review.sh"), t.work, head, t.base, String(round), t.ev], { encoding: "utf8", env });
+  const out = r.stdout.trim().split("\n").at(-1);
+  return { status: r.status, out, record: existsSync(join(out, "record.txt")) ? record(out) : {} };
+}
+
+function reviewPr(t, mode, extra = {}) {
+  const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}`, FAKE_MODE: mode, FAKE_COUNT: join(t.dir, "count-pr"),
+    FAKE_GH_DIR: t.gh, REVIEW_STATE: join(t.dir, "state"), REVIEW_REPO: t.repo, ...extra };
+  return spawnSync("bash", [join(TOOL, "review-pr.sh"), "7"], { encoding: "utf8", env });
+}
+const calls = (t) => readFileSync(join(t.gh, "calls"), "utf8").trim().split("\n").filter(Boolean);
+const codexRuns = (t) => (existsSync(join(t.dir, "count-pr")) ? Number(readFileSync(join(t.dir, "count-pr"), "utf8")) : 0);
+
+test("run-review accepts only schema-valid, SHA-bound output", () => {
   const t = setup();
   try {
-    const ok = review(t, "approve", 1);
+    const head = t.commit();
+    const ok = runReview(t, head, "approve", 1);
     assert.equal(ok.status, 0);
     assert.equal(ok.record.valid, "yes");
-    assert.equal(ok.record.verdict, "approve");
     assert.equal(ok.record.attempts, "1");
     assert.equal(ok.record.manifest_post, "match");
-    assert.match(readFileSync(join(ok.out, "bundle", "diff-against-base.patch"), "utf8"), /\+two/);
+    assert.match(readFileSync(join(ok.out, "bundle", "diff-against-base.patch"), "utf8"), /\+change 1/);
 
-    const retried = review(t, "malformed-once", 2);
+    const retried = runReview(t, head, "malformed-once", 2);
     assert.equal(retried.status, 0);
     assert.equal(retried.record.attempts, "2");
 
-    for (const [round, mode] of [[3, "malformed"], [4, "wrong-sha"], [5, "missing"], [6, "approve-with-blocker"]]) {
-      const bad = review(t, mode, round);
+    const invalid = ["malformed", "wrong-sha", "missing", "approve-with-blocker", "no-summary", "empty-finding",
+      "wrong-type", "extra-key", "two-documents"];
+    invalid.forEach((mode, i) => {
+      const bad = runReview(t, head, mode, 10 + i);
       assert.equal(bad.status, 1, mode);
       assert.equal(bad.record.valid, "NO", mode);
-      assert.equal(readFileSync(join(t.dir, `count-${round}`), "utf8"), "2", `${mode}: rerun once`);
-    }
+      assert.equal(readFileSync(join(t.dir, `count-${10 + i}`), "utf8"), "2", `${mode}: rerun once`);
+    });
 
-    const again = spawnSync("bash", [RUN, t.repo, t.head, t.base, "1", t.ev], {
-      encoding: "utf8", env: { ...process.env, REVIEW_RECORDS: join(t.dir, "records") } });
-    assert.equal(again.status, 2, "an existing record is never overwritten");
-    const short = spawnSync("bash", [RUN, t.repo, t.head.slice(0, 7), t.base, "9", t.ev], { encoding: "utf8" });
-    assert.equal(short.status, 2, "abbreviated SHAs are rejected");
+    assert.equal(runReview(t, head, "approve", 1).status, 2, "an existing record is never overwritten");
+    assert.equal(runReview(t, head.slice(0, 7), "approve", 30).status, 2, "abbreviated SHAs are rejected");
+
+    // Two simultaneous invocations for the same record: exactly one reserves it.
+    const both = spawnSync("bash", ["-c", `"$1" "$2" "$3" "$4" 40 "$5" & "$1" "$2" "$3" "$4" 40 "$5" & wait -n; a=$?; wait -n; echo "$a $?"`,
+      "_", join(TOOL, "run-review.sh"), t.work, head, t.base, t.ev], { encoding: "utf8",
+      env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}`, FAKE_MODE: "approve", FAKE_SLEEP: "500",
+        REVIEW_RECORDS: join(t.dir, "records") } });
+    assert.deepEqual(both.stdout.trim().split("\n").at(-1).split(" ").sort(), ["0", "2"]);
+  } finally {
+    rmSync(t.dir, { recursive: true, force: true });
+  }
+});
+
+test("review-pr separates reviews from publication", () => {
+  const t = setup();
+  try {
+    const h1 = t.commit();
+    const dry = reviewPr(t, "approve", { REVIEW_DRY_RUN: "1" });
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /DRY RUN status=success/);
+    assert.deepEqual(calls(t), [], "a dry run posts nothing");
+
+    const real = reviewPr(t, "approve");
+    assert.equal(real.status, 0, real.stderr);
+    assert.deepEqual(calls(t), [`comment ${h1}`, `status state=success ${h1}`], "a dry run does not consume the real round");
+    assert.equal(reviewPr(t, "approve").status, 2, "a posted head is not reviewed twice");
+
+    // An invalid round does not stop the next one, and the next round is told about it.
+    const h2 = t.commit();
+    assert.equal(reviewPr(t, "missing").status, 0);
+    assert.equal(calls(t).at(-1), `status state=failure ${h2}`);
+    const h3 = t.commit();
+    assert.equal(reviewPr(t, "changes-required").status, 0);
+    assert.equal(calls(t).at(-1), `status state=failure ${h3}`);
+    const r3 = readFileSync(join(t.dir, "state", "pr-7.log"), "utf8").trim().split("\n")[2].split(" ")[2];
+    assert.deepEqual(readdirSync(join(r3, "bundle", "previous-rounds")).sort(), ["round-1.json", "round-2-invalid.txt"]);
+    assert.ok(existsSync(join(r3, "bundle", "issue-3.md")));
+
+    // Bound of 3 rounds; an owner-authorized extra round with a failed status post resumes without re-review.
+    const h4 = t.commit();
+    assert.equal(reviewPr(t, "approve").status, 4);
+    writeFileSync(join(t.gh, "fail-status"), "");
+    const runs = codexRuns(t);
+    assert.notEqual(reviewPr(t, "approve", { REVIEW_EXTRA_ROUND: "1" }).status, 0);
+    rmSync(join(t.gh, "fail-status"));
+    assert.equal(reviewPr(t, "approve").status, 0);
+    assert.equal(codexRuns(t), runs + 1, "publication resumed without another review");
+    assert.deepEqual(calls(t).slice(-2), [`comment ${h4}`, `status state=success ${h4}`], "no duplicate comment");
+
+    // A held lock blocks a concurrent invocation.
+    mkdirSync(join(t.dir, "state", "pr-7.lock"));
+    t.commit();
+    assert.equal(reviewPr(t, "approve", { REVIEW_EXTRA_ROUND: "1" }).status, 6);
   } finally {
     rmSync(t.dir, { recursive: true, force: true });
   }
