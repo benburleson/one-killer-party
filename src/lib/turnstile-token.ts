@@ -1,4 +1,4 @@
-/** Reads the Turnstile token from a submitted form; returns null when it is missing or longer than 2048 characters.
+/** Reads the Turnstile token from a submitted form; returns null when it is missing or over 2048 characters long.
  * Supabase Auth performs Turnstile Siteverify using its protected CAPTCHA secret.
  * Do not consume the same token a second time in our own server action. */
 export function captchaTokenFromForm(form: FormData): string | null {
