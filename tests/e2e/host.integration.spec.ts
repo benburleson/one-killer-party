@@ -25,6 +25,9 @@ async function newTestContext(browser: Browser, testInfo: TestInfo) {
   return watchDiagnostics(context);
 }
 
+// Guest sync carries the selected party as a query parameter; match on the path alone.
+const joinSync = (url: URL) => url.pathname === "/join/sync";
+
 test("local host sign-in, party access, isolation and sign-out", async ({ page, browser }, testInfo) => {
   await configureTurnstile(page.context());
   watchDiagnostics(page.context());
@@ -212,15 +215,15 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     stage = "guest sees assigned public character live";
     await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible({ timeout: 15000 });
     stage = "guest recovers from malformed snapshot";
-    await guestPage.route("**/join/sync", (route) =>
+    await guestPage.route(joinSync, (route) =>
       route.fulfill({ json: { memberships: "malformed" } }));
     await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
     await expect(guestPage.getByText("Reconnecting to the lobby…")).toBeVisible();
     await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible();
-    await guestPage.unroute("**/join/sync");
+    await guestPage.unroute(joinSync);
     await guestPage.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(guestPage.getByText("Reconnecting to the lobby…")).toHaveCount(0);
-    stage = "superseded guest snapshot cannot overwrite a fresh response";
+    stage = "coalesced guest refresh keeps the in-flight sync and lets the follow-up win";
     const snapshot = await (await guestPage.request.get("/join/sync")).json();
     snapshot.memberships[0].assignedCharacterId = null;
     snapshot.memberships[0].assignedCharacter = null;
@@ -231,12 +234,17 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     let firstFinished!: () => void;
     const firstCompletion = new Promise<void>((resolve) => { firstFinished = resolve; });
     let intercepted = 0;
-    await guestPage.route("**/join/sync", async (route) => {
+    let firstDelivered = false;
+    await guestPage.route(joinSync, async (route) => {
       if (++intercepted === 1) {
         firstRequestStarted();
         try {
           await firstRelease;
-          await route.fulfill({ json: snapshot }).catch(() => {});
+          // Fails if the held request was aborted: ordinary triggers must not cancel it.
+          await route.fulfill({ json: snapshot });
+          firstDelivered = true;
+        } catch {
+          firstDelivered = false;
         } finally {
           firstFinished();
         }
@@ -246,30 +254,31 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     });
     await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
     await firstRequest;
-    try {
-      const freshResponse = guestPage.waitForResponse((response) =>
-        new URL(response.url()).pathname === "/join/sync" && response.status() === 200);
-      await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
-      await freshResponse;
-    } finally {
-      releaseFirst();
-    }
+    // A second refresh while the first is in flight is coalesced into one follow-up.
+    await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
+    const freshResponse = guestPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/join/sync" && response.status() === 200 && intercepted >= 2);
+    releaseFirst();
     await firstCompletion;
+    expect(firstDelivered).toBe(true);
+    await freshResponse;
+    expect(intercepted).toBe(2);
+    // The held snapshot cleared the assignment; the later fresh read restores it.
     await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible();
-    await guestPage.unroute("**/join/sync");
+    await guestPage.unroute(joinSync);
     const guestPublicHtml = await guestPage.content();
     for (const privateMarker of ["is_murderer", "isMurderer", "privateDossier", "solution"]) {
       if (guestPublicHtml.includes(privateMarker)) throw new Error("Private marker in guest assignment view");
     }
 
     stage = "confirmed role reassignment and clearing";
-    await guestPage.route("**/join/sync", (route) => route.abort());
+    await guestPage.route(joinSync, (route) => route.abort());
     await alexRow.getByLabel("Assigned public character").selectOption("margot");
     await alexRow.getByLabel("I confirm changing or clearing this assigned character.").check();
     await alexRow.getByRole("button", { name: "Save assignment" }).click();
     await expect(alexRow.getByRole("status")).toContainText("Character assignment updated.");
     await expect(guestPage.getByText("Reconnecting to the lobby…")).toBeVisible({ timeout: 15000 });
-    await guestPage.unroute("**/join/sync");
+    await guestPage.unroute(joinSync);
     await guestPage.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(guestPage.getByRole("heading", { name: "Margot Sinclair" })).toBeVisible({ timeout: 15000 });
     await expect(staleHostPage.getByRole("list", { name: "Public character roster" })
