@@ -29,6 +29,7 @@ Vercel server environment:
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public project publishable/anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Server only**; never expose to clients, PRs or previews |
 | `NEXT_PUBLIC_TURNSTILE_SITEKEY` | Public Cloudflare sitekey; permitted on app hostname |
+| `GAME_START_ENABLED` | **Leave unset.** Server-only host start gate; enabled only by the exact value `true`. See [game start release gate](#game-start-release-gate-m35) |
 
 Never attach Production service credentials to PR preview deployments. Redeploy after Vercel environment changes. `www` and root marketing links must redirect host actions to the **app** hostname; do not weaken exact-Origin checks.
 
@@ -129,6 +130,56 @@ LEFT JOIN storage.objects o
 Database metadata does **not** prove exact Storage bytes; the publisher CLI's verified readback or separately authorized digest verification is required. For denial checks, use Supabase client/API with a genuinely authenticated host session to test host authorization; a bare unauthenticated fetch (even from a logged-in browser tab) cannot test authenticated host access. Never paste session tokens into Console, chat or GitHub.
 
 An upload and registry insertion are **not atomic**. After partial failure, pause, inspect the matching object/path/digest and registry, then retry **only the identical canonical package** after review. Different content under the same version conflicts; never weaken immutable triggers or use an unapproved cleanup script.
+
+### Game start release gate (M3.5)
+
+The host start action is behind the server-only variable `GAME_START_ENABLED`.
+Only the exact value `true` enables it; unset, empty, `TRUE`, padded or any
+other value leaves start disabled. Every start path checks the gate on the
+server before any mutation ([`start-core.ts`](../src/lib/game/start-core.ts),
+[`start.ts`](../src/lib/game/start.ts)); there is no `NEXT_PUBLIC_` flag, client
+setting or request override. While it is off, an eligible lobby shows "Starting
+is turned off for this deployment" and a direct action attempt changes nothing.
+Keep it **unset in Production and in every preview deployment**. Merging M3.5
+code does not approve enabling it.
+
+Prerequisites, in order, before an owner approves enabling it anywhere other
+than a disposable stack:
+
+1. **Validation.** The enabled path through the real host action is not yet
+   covered end to end by automated browser tests (review finding F5 on #86).
+   Complete that first.
+2. **Migrations.** After backing up the database and private Storage, the owner
+   applies the approved additive migrations in this order, checking the target's
+   actual history first: `20261126000000` active mystery lobbies,
+   `20261127000000` dossier snapshot, `20261129000000` game start,
+   `20261129010000` gameplay authorization snapshot, `20261129020000`
+   publication conflict arbitration, `20261129030000` host phase reads,
+   `20261129040000` player phase reads. Never edit an applied migration.
+3. **App.** Deploy an app containing M3.5 with the gate still unset. Run the
+   [normal smoke test](#normal-app-smoke-test) and confirm that start shows as
+   turned off.
+4. **Content.** A party can start only with a valid published pin. Publishing
+   and activating real content are separate owner approvals; the Production
+   active pointer stays unset until then.
+
+**Enable:** set `GAME_START_ENABLED=true` for the one intended Vercel environment
+and redeploy (environment changes take effect only after a redeploy).
+**Disable:** remove the variable, or set any other value, and redeploy. Disabling
+stops new starts only: parties already in `ACT_1` stay started and playable.
+
+**Smoke checks** after enabling, in a disposable party with eight test guests:
+confirm and start from the host page; host and guests reach Act I without a
+manual reload; admission is closed (no Save assignment or Rotate invite, and the
+invite code no longer admits); a guest reload resumes Act I; recovering a guest
+after start opens the same participant in the new browser, and the old browser
+loses access. Do not record invite codes, credentials or private content.
+
+**Rollback:** a committed start cannot be undone. There is no path back to
+`LOBBY`, no repinning and no replay. Once any party has started, do not roll
+back to an app without M3.5 player reads: earlier apps read guest memberships as
+`LOBBY`-only and cannot show a started party to its players. Disable the gate,
+keep the schema and every pinned object, and roll forward to fix defects.
 
 ## Backups, restoration and rollback
 

@@ -3,12 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { invalidatePrivateUI, MyCharacter } from "./my-character";
-import { hostVersionMatches, syncIdentityChanged } from "./dossier-client";
+import { hostVersionMatches } from "./dossier-client";
 import { StartReadiness } from "./host/start-readiness";
 import { ActGameplay } from "./act-gameplay";
-
-const INTERVAL = 5000;
-const MAX_INTERVAL = 30000;
+import { LobbySyncLoop } from "./lobby-sync-core";
 
 export function useLobbySync(
   url: string | null,
@@ -18,93 +16,36 @@ export function useLobbySync(
 ) {
   const handlers = useRef({ onSnapshot, onUnauthorized, onUnavailable });
   useEffect(() => { handlers.current = { onSnapshot, onUnauthorized, onUnavailable }; }, [onSnapshot, onUnauthorized, onUnavailable]);
-  const trigger = useRef<() => void>(() => {});
+  const loop = useRef<LobbySyncLoop | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
   useEffect(() => {
     if (!url) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let controller: AbortController | undefined;
-    let sequence = 0;
-    let delay = INTERVAL;
-    let identity: string | null = null;
-
-    const invalidate = () => {
-      invalidatePrivateUI();
-      handlers.current.onUnavailable();
-    };
-
-    const cancel = () => {
-      clearTimeout(timer);
-      controller?.abort();
-      sequence++;
-    };
-    const poll = async () => {
-      cancel();
-      if (stopped || document.visibilityState !== "visible" || !navigator.onLine) return;
-      const current = sequence;
-      const request = new AbortController();
-      controller = request;
-      const timeout = setTimeout(() => request.abort(), 10000);
-      try {
-        const response = await fetch(url, { cache: "no-store", signal: request.signal });
-        if (stopped || current !== sequence) return;
-        if (response.status === 401 || response.status === 403) {
-          stopped = true;
-          invalidate();
-          handlers.current.onUnauthorized();
-          return;
-        }
-        if (!response.ok) throw new Error("Lobby unavailable");
-        const data: unknown = await response.json();
-        if (stopped || current !== sequence) return;
-        if (!data || typeof data !== "object" || !("context" in data) ||
-            typeof data.context !== "string" || !/^[0-9a-f]{64}$/.test(data.context)) {
-          throw new Error("Invalid lobby context");
-        }
-        if (syncIdentityChanged(identity, data.context)) {
-          invalidatePrivateUI(true);
-          handlers.current.onUnavailable();
-        }
-        identity = data.context;
-        handlers.current.onSnapshot(data);
-        delay = INTERVAL;
-        setReconnecting(false);
-      } catch {
-        if (stopped || current !== sequence) return;
-        invalidate();
-        setReconnecting(true);
-        delay = Math.min(delay * 2, MAX_INTERVAL);
-      } finally {
-        clearTimeout(timeout);
-        if (!stopped && current === sequence && document.visibilityState === "visible" && navigator.onLine) {
-          timer = setTimeout(poll, delay);
-        }
-      }
-    };
-    const reconcile = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) void poll();
-      else {
-        cancel();
-        invalidate();
-        setReconnecting(true);
-      }
-    };
-    const restore = () => { cancel(); invalidate(); reconcile(); };
-    const hide = () => { cancel(); invalidate(); setReconnecting(true); };
-    trigger.current = reconcile;
+    const sync = new LobbySyncLoop(url, {
+      fetch: (input, init) => fetch(input, init),
+      visible: () => document.visibilityState === "visible",
+      online: () => navigator.onLine,
+      setTimeout: (callback, ms) => setTimeout(callback, ms),
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    }, () => ({
+      ...handlers.current,
+      invalidate: (reset?: boolean) => invalidatePrivateUI(reset),
+      reconnecting: setReconnecting,
+    }));
+    loop.current = sync;
+    const reconcile = () => sync.reconcile();
+    const restore = () => sync.restore();
+    const hide = () => sync.hide();
     document.addEventListener("visibilitychange", reconcile);
     window.addEventListener("online", reconcile);
     window.addEventListener("offline", reconcile);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
     window.addEventListener("popstate", restore);
-    reconcile();
+    sync.reconcile();
     return () => {
-      stopped = true;
-      cancel();
-      trigger.current = () => {};
+      sync.stop();
+      if (loop.current === sync) loop.current = null;
       document.removeEventListener("visibilitychange", reconcile);
       window.removeEventListener("online", reconcile);
       window.removeEventListener("offline", reconcile);
@@ -114,8 +55,9 @@ export function useLobbySync(
     };
   }, [url]);
 
-  const refresh = useCallback(() => trigger.current(), []);
-  return { reconnecting, refresh };
+  const refresh = useCallback(() => loop.current?.reconcile(), []);
+  const resync = useCallback(() => loop.current?.resync(), []);
+  return { reconnecting, refresh, resync };
 }
 
 export function HostLobbySync({ partyId, version, participantId, characterId, dossierAvailable, phase, phaseStartedAt, readiness, startEnabled }: {
@@ -126,8 +68,10 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
   const router = useRouter();
   const [validatedVersion, setValidatedVersion] = useState<number | null>(null);
   const [reconciliation, setReconciliation] = useState(0);
+  // Synchronous count of confirmed syncs; state updates may still be queued when an action settles.
+  const reconciled = useRef(0);
   const [context, setContext] = useState<string | null>(null);
-  const { reconnecting, refresh } = useLobbySync(
+  const { reconnecting, refresh, resync } = useLobbySync(
     `/host/${partyId}/sync`,
     (data) => {
       if (!data || typeof data !== "object" || !("version" in data) ||
@@ -145,7 +89,8 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
       } else {
         setContext(data.context);
         setValidatedVersion(version);
-        setReconciliation((value) => value + 1);
+        reconciled.current += 1;
+        setReconciliation(reconciled.current);
       }
     },
     () => router.refresh(),
@@ -161,7 +106,8 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
   return <>
     {reconnecting && <p role="status" className="mt-2 text-sm">Reconnecting to the lobby…</p>}
     {readiness && <StartReadiness partyId={partyId} version={version} readiness={readiness}
-      validated={validatedVersion === version} startEnabled={startEnabled} reconciliation={reconciliation} />}
+      validated={validatedVersion === version} startEnabled={startEnabled} reconciliation={reconciliation}
+      reconciled={() => reconciled.current} resync={resync} />}
     {phase === "LOBBY" && participantId && <MyCharacter partyId={partyId} participantId={participantId} characterId={characterId}
       available={dossierAvailable} validated={validatedVersion === version} contextVersion={version}
       reconciliation={reconciliation} />}

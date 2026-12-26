@@ -28,3 +28,12 @@ test("pending lobby offers retry only while synchronization can continue", () =>
   assert.match(pendingLobbyStatus("recovered", true).message, /^Recovery completed\./);
   assert.match(pendingLobbyStatus("joined", true).message, /^You joined the party\./);
 });
+
+test("admission replaces a stale requested party", async () => {
+  const { selectionAfterAdmission } = await import("../../src/app/join/guest-lobby-state.ts");
+  assert.equal(selectionAfterAdmission({ membership: { partyId: "joined-party" } }), "joined-party");
+  assert.equal(selectionAfterAdmission({ recoveryTarget: { partyId: "recovered-party" } }), "recovered-party");
+  // Join committed, projection unavailable: no known party, so the stale request is dropped.
+  assert.equal(selectionAfterAdmission({}), null);
+  assert.equal(selectionAfterAdmission({ membership: null, recoveryTarget: undefined }), null);
+});

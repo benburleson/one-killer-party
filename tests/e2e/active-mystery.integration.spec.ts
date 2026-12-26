@@ -226,12 +226,12 @@ async function createParty(page: Page, expectedTitle?: string) {
   return { code: code!, partyPath: partyPath! };
 }
 
-async function joinAsGuest(browser: Browser, code: string, name: string, mobile: boolean) {
+async function joinAsGuest(browser: Browser, code: string, name: string, mobile: boolean, staleParty?: string) {
   const context = await testContext(browser, mobile);
   const requests = watchDossierRequests(context);
   const page = await context.newPage();
   const assertNoPrivate = watchPublicResponses(page);
-  await page.goto(`/join#code=${code}`);
+  await page.goto(staleParty ? `/join?party=${staleParty}#code=${code}` : `/join#code=${code}`);
   await expect(page.getByLabel("Eight-character invitation code")).toHaveValue(code);
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
   await page.getByLabel("Your display name").fill(name);
@@ -806,8 +806,11 @@ test("activated published and legacy lobbies render and synchronize without priv
     activateLocal(ref);
     await hostPage.goto(legacy.partyPath);
     await expect(hostPage.getByRole("heading", { name: "Blackwood Affair" })).toBeVisible();
-    const legacyGuest = await joinAsGuest(browser, legacy.code, "Legacy Guest", mobile);
+    // The join link carries a stale party the guest is not a member of; the joined party replaces it.
+    const legacyGuest = await joinAsGuest(browser, legacy.code, "Legacy Guest", mobile, randomUUID());
     guestContexts.push(legacyGuest.context);
+    const legacyId = legacy.partyPath.split("/").pop()!;
+    await expect.poll(() => new URL(legacyGuest.page.url()).searchParams.get("party")).toBe(legacyId);
     await expect(hostPage.getByRole("heading", { name: "Players (1/8)" })).toBeVisible({ timeout: 15_000 });
     const legacyRow = hostPage.getByRole("list").filter({
       has: hostPage.getByRole("button", { name: "Save assignment" }),
@@ -815,6 +818,8 @@ test("activated published and legacy lobbies render and synchronize without priv
     await legacyRow.getByLabel("Assigned public character").selectOption("vivienne");
     await legacyRow.getByRole("button", { name: "Save assignment" }).click();
     await expect(legacyGuest.page.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible({ timeout: 15_000 });
+    await legacyGuest.page.reload();
+    await expect(legacyGuest.page.getByText("Your display name: Legacy Guest")).toBeVisible();
     expectUnavailable(await dossier(legacyGuest.page, legacy.partyPath));
 
     await hostPage.goto("/host");

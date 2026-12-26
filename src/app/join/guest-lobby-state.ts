@@ -13,6 +13,19 @@ export function pendingLobbyResolved(
   return kind === "joined" && memberships.length > 0;
 }
 
+/**
+ * The party to select after a successful join or recovery: the admitted party,
+ * or the recovery target when only the commit is known. A committed join with
+ * no projection has no known party, so any earlier requested party is dropped
+ * (null) rather than kept; the next sync then selects among actual memberships.
+ */
+export function selectionAfterAdmission(result: {
+  membership?: { partyId: string } | null;
+  recoveryTarget?: { partyId: string } | null;
+}): string | null {
+  return result.membership?.partyId ?? result.recoveryTarget?.partyId ?? null;
+}
+
 export function pendingLobbyStatus(kind: PendingLobbyKind, unauthorized: boolean) {
   const confirmation = kind === "recovered" ? "Recovery completed. " :
     kind === "joined" ? "You joined the party. " : "";

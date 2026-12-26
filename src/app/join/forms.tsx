@@ -9,7 +9,7 @@ import { useLobbySync } from "../lobby-sync";
 import { invalidatePrivateUI, MyCharacter } from "../my-character";
 import { ActGameplay } from "../act-gameplay";
 import {
-  guestContextKey, parseGuestSync, pendingLobbyResolved, pendingLobbyStatus,
+  guestContextKey, parseGuestSync, pendingLobbyResolved, pendingLobbyStatus, selectionAfterAdmission,
   type GuestMembership, type GuestPartySummary, type PendingLobbyKind,
 } from "./guest-lobby-state";
 
@@ -179,10 +179,11 @@ export function GuestEntry({ initialParties, initialSelected, requestedPartyId =
   );
   const pendingTarget = useRef<GuestFormState["recoveryTarget"]>(undefined);
   const [syncUnauthorized, setSyncUnauthorized] = useState(false);
-  const select = useCallback((partyId: string) => {
+  const select = useCallback((partyId: string | null) => {
     setSelectedId(partyId);
     // Reload and direct revisit resume this party; the identifier is not a secret or a grant.
-    window.history.replaceState(window.history.state, "", `/join?party=${encodeURIComponent(partyId)}`);
+    window.history.replaceState(window.history.state, "",
+      partyId ? `/join?party=${encodeURIComponent(partyId)}` : "/join");
   }, []);
   const joined = useCallback((membership: GuestMembership) => {
     invalidatePrivateUI(true);
@@ -195,11 +196,9 @@ export function GuestEntry({ initialParties, initialSelected, requestedPartyId =
     setSyncUnauthorized(false);
     setSelected(membership);
     setParties((current) => [...current.filter((item) => item.partyId !== membership.partyId), summaryOf(membership)]);
-  }, []);
-  const recovered = useCallback((membership: GuestMembership) => {
-    joined(membership);
-    select(membership.partyId);
-  }, [joined, select]);
+    // The admitted party replaces any earlier requested party, or the next sync would ask for the old one.
+    select(selectionAfterAdmission({ membership }));
+  }, [select]);
   const pendingProjection = useCallback((kind: "joined" | "recovered", target?: GuestFormState["recoveryTarget"]) => {
     invalidatePrivateUI(true);
     setValidated(false);
@@ -207,7 +206,8 @@ export function GuestEntry({ initialParties, initialSelected, requestedPartyId =
     setInviteCode("");
     setSyncUnauthorized(false);
     pendingTarget.current = target;
-    if (target) select(target.partyId);
+    // A committed join whose projection is unavailable has no known party: drop the stale request.
+    select(selectionAfterAdmission({ recoveryTarget: target }));
     setAwaitingLobby(kind);
   }, [select]);
   const { reconnecting, refresh } = useLobbySync(
@@ -288,7 +288,7 @@ export function GuestEntry({ initialParties, initialSelected, requestedPartyId =
       {!awaitingLobby && !hostSession && (
         <section className="mt-6 space-y-4">
           {recovering ? (
-            <RecoveryForm onRecovered={recovered} onPending={pendingProjection} />
+            <RecoveryForm onRecovered={joined} onPending={pendingProjection} />
           ) : !parties.length ? (
             <JoinForm code={inviteCode} setCode={setInviteCode} onJoined={joined} onPending={pendingProjection} />
           ) : null}

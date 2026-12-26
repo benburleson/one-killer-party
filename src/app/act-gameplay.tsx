@@ -1,18 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { GameplayOwnCharacterProjection, GameplayPublicProjection } from "@/lib/mystery-content/gameplay-projection";
+import type { GameplayOwnCharacterProjection } from "@/lib/mystery-content/gameplay-projection";
 import { INVALIDATE_PRIVATE_UI } from "./my-character";
 import {
-  ACT_ONE_NOTICE, ITEM_KIND_LABELS, OwnContentLifecycle, cumulativeClues, parseGameplayPublic,
-  type GameplayViewContext,
+  ACT_ONE_NOTICE, ITEM_KIND_LABELS, OwnContentLifecycle, cumulativeClues, publicStateAfter, readGameplayPublic,
+  type GameplayPublicState, type GameplayViewContext,
 } from "./gameplay-client";
 
 type Section = "character" | "objectives" | "clues";
 type Props = GameplayViewContext & { audience: "host" | "player"; reconciliation: number };
-type PublicState = {
-  stable: string; key: string; content: GameplayPublicProjection | null; status: "loading" | "ready" | "error";
-};
+type PublicState = GameplayPublicState;
 type OwnState = {
   key: string; generation: number; loading: boolean; content: GameplayOwnCharacterProjection | null; error: boolean;
 };
@@ -103,25 +101,17 @@ export function ActGameplay(props: Props) {
       setPublicState((previous) => ({
         stable, key, status: "loading", content: previous?.stable === stable ? previous.content : null,
       }));
-      try {
-        const response = await fetch(`/api/lobby/${encodeURIComponent(partyId)}/public-content`, {
-          method: "POST", cache: "no-store", signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("unavailable");
-        const content = parseGameplayPublic(await response.json(), expected);
-        if (!content) throw new Error("unavailable");
-        if (!controller.signal.aborted) setPublicState({ stable, key, content, status: "ready" });
-      } catch {
-        if (!controller.signal.aborted) {
-          setPublicState((previous) => ({
-            stable, key, status: "error", content: previous?.stable === stable ? previous.content : null,
-          }));
-        }
+      const read = await readGameplayPublic(expected, controller.signal);
+      if (controller.signal.aborted) return;
+      if (read.kind === "denied") {
+        // Authorization was refused: nothing last-known, public or private, may remain visible.
+        close();
       }
+      setPublicState((previous) => publicStateAfter(previous, read, stable, key));
     };
     void load();
     return () => controller.abort();
-  }, [partyId, version, participantId, characterId, phaseStartedAt, context, isHost, stable, key, publicAttempt]);
+  }, [partyId, version, participantId, characterId, phaseStartedAt, context, isHost, stable, key, publicAttempt, close]);
 
   const sections = openState?.key === privateKey ? openState.sections : NO_SECTIONS;
   const own = ownState?.key === privateKey && lifecycle.isCurrent(ownState.generation) ? ownState : null;
@@ -189,6 +179,9 @@ export function ActGameplay(props: Props) {
       {publicContent ? (publicContent.events.length
         ? publicContent.events.map((event) => <p key={event.id} className="whitespace-pre-wrap">{event.script}</p>)
         : <p>No public announcements have been released.</p>)
+        : shown?.status === "denied" ? <div role="status" className="space-y-2">
+          <p>This page no longer has access to this party’s content. Reload the page or ask the host for help.</p>
+          <button type="button" className={secondary} onClick={() => setPublicAttempt((n) => n + 1)}>Retry</button></div>
         : shown?.status === "error" && context ? null : <p role="status">Checking public content…</p>}
       {shown?.status === "error" && context && <div role="status" className="space-y-2">
         <p>{publicContent ? "Public information could not be refreshed." : "Public content is unavailable."}</p>
@@ -241,7 +234,7 @@ export function ActGameplay(props: Props) {
         <p className="text-sm">Evidence is official. Personal knowledge and rumors may be mistaken or misleading.</p>
         {playing && toggle("clues", "Show my private clues", "Hide my private clues")}
         {privateStatus("clues")}
-        {!publicContent ? <p role="status">Checking public content…</p> : clues.length
+        {!publicContent ? (shown?.status === "denied" ? null : <p role="status">Checking public content…</p>) : clues.length
           ? <ul className="space-y-3">{clues.map(({ item, scope }) =>
             <li key={item.id} data-private={scope === "own" ? "" : undefined} className="rounded border border-gray-700 p-3">
               <p className="text-sm font-semibold text-amber-200">{ITEM_KIND_LABELS[item.kind]} · {scope === "public" ? "Public" : "Private to you"}</p>
