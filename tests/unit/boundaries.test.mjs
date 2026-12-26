@@ -37,9 +37,19 @@ test("client components import no server or Node-only library modules", () => {
   assert.doesNotMatch(inviteCode, /^import /m, "the client-safe invite parser must stay dependency-free");
 });
 
-test("the privileged start adapter is not reachable from an app route or action", () => {
+test("start is reachable only through the gated, reconciled host action", () => {
   const adapter = sources.find(({ name }) => name === "lib/game/start.ts");
   assert.ok(adapter && serverOnly(adapter.text));
+  // The ungated adapter is private to its module; only the gated entry is exported.
   assert.deepEqual(named(/\bstartPartyActOne\b/), ["lib/game/start.ts"]);
+  assert.doesNotMatch(adapter.text, /export (async )?function startPartyActOne/);
   assert.deepEqual(named(/["']start_party_act_1["']/), ["lib/game/start.ts"]);
+  assert.deepEqual(named(/\bstartPartyAndReconcile\b/), ["app/host/actions.ts", "lib/game/start.ts"]);
+  assert.deepEqual(named(/\bgameStartEnabled\b/), ["app/host/[partyId]/page.tsx", "lib/game/start.ts"]);
+  // The gate is a server-only variable read in one place, with no public or client form.
+  assert.deepEqual(named(/GAME_START_ENABLED/), ["lib/game/start-core.ts"]);
+  for (const { name, text } of sources) assert.doesNotMatch(text, /NEXT_PUBLIC_[A-Z_]*START/, name);
+  const action = sources.find(({ name }) => name === "app/host/actions.ts").text;
+  assert.match(action, /^"use server";/);
+  assert.doesNotMatch(action, /startGame\b|start_party_act_1|p_host/);
 });

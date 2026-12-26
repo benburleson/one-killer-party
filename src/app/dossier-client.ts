@@ -9,14 +9,6 @@ export function dossierContextKey(partyId: string, participantId: string, charac
   return JSON.stringify([partyId, participantId, characterId, available, version]);
 }
 
-export function membershipContextKey(memberships: readonly {
-  partyId: string; participantId: string; assignedCharacterId: string | null; dossierAvailable: boolean; version: number;
-}[]) {
-  return JSON.stringify(memberships.map(({ partyId, participantId, assignedCharacterId, dossierAvailable, version }) =>
-    [partyId, participantId, assignedCharacterId, dossierAvailable, version]).sort((a, b) =>
-    JSON.stringify(a).localeCompare(JSON.stringify(b))));
-}
-
 export function syncIdentityChanged(previous: string | null, current: string) {
   return previous !== null && previous !== current;
 }
@@ -82,11 +74,18 @@ export class DossierRequest {
 
 }
 
-export class DossierLifecycle {
-  readonly request = new DossierRequest();
+/**
+ * Generation guard for one deliberately opened private view. Suspension
+ * discards in-flight and displayed content but remembers the open intent, so
+ * it is re-read only after a fresh reconciliation; closing forgets it.
+ */
+export class PrivateLifecycle<R extends { invalidate(): void }> {
+  readonly request: R;
   private generation = 0;
   private intent = false;
   private suspended = false;
+
+  constructor(request: R) { this.request = request; }
 
   begin() {
     this.intent = true;
@@ -118,4 +117,8 @@ export class DossierLifecycle {
   shouldResume() {
     return this.intent && this.suspended;
   }
+}
+
+export class DossierLifecycle extends PrivateLifecycle<DossierRequest> {
+  constructor() { super(new DossierRequest()); }
 }

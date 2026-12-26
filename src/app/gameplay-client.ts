@@ -1,29 +1,58 @@
-import type { GameplayOwnCharacterProjection, GameplayPublicProjection } from "../../lib/mystery-content/gameplay-projection.ts";
+import type { GameplayItem, GameplayOwnCharacterProjection, GameplayPublicProjection } from "../lib/mystery-content/gameplay-projection.ts";
+import { PrivateLifecycle } from "./dossier-client.ts";
 
-export type HostGameplayContext = Readonly<{
+/** The reconciled sync snapshot a gameplay response must match exactly. */
+export type GameplayViewContext = Readonly<{
   partyId: string; version: number; participantId: string | null; characterId: string | null;
-  phaseStartedAt: string | null; context: string | null;
+  phaseStartedAt: string | null; context: string | null; isHost: boolean;
 }>;
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function matchesContext(value: unknown, expected: HostGameplayContext): boolean {
+function matchesContext(value: unknown, expected: GameplayViewContext): boolean {
   return record(value) && expected.context !== null && value.partyId === expected.partyId &&
     value.partyVersion === expected.version && value.phase === "ACT_1" &&
     value.phaseStartedAt === expected.phaseStartedAt && value.participantId === expected.participantId &&
-    value.characterId === expected.characterId && value.isHost === true && value.context === expected.context;
+    value.characterId === expected.characterId && value.isHost === expected.isHost && value.context === expected.context;
 }
 
 function items(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => record(item) &&
     typeof item.id === "string" && item.releasePhase === "ACT_1" &&
     (item.kind === "EVIDENCE" || item.kind === "PERSONAL_KNOWLEDGE" || item.kind === "RUMOR") &&
-    typeof item.text === "string");
+    typeof item.text === "string") &&
+    new Set(value.map((item) => item.id)).size === value.length;
 }
 
-export function parseHostPublic(value: unknown, expected: HostGameplayContext): GameplayPublicProjection | null {
+export const ITEM_KIND_LABELS = {
+  EVIDENCE: "Evidence", PERSONAL_KNOWLEDGE: "Personal knowledge", RUMOR: "Rumor",
+} as const;
+
+/** The same wording for every participant and host; it carries no role, count or content. */
+export const ACT_ONE_NOTICE = "Act I has begun. New information may be available to review.";
+
+/**
+ * Cumulative authorized clues: released public items, then the caller's own
+ * released items when their private section is open. Each item appears once.
+ */
+export function cumulativeClues(
+  publicItems: readonly GameplayItem[], ownItems: readonly GameplayItem[] | null,
+): { item: GameplayItem; scope: "public" | "own" }[] {
+  const seen = new Set<string>();
+  const clues: { item: GameplayItem; scope: "public" | "own" }[] = [];
+  for (const [scope, list] of [["public", publicItems], ["own", ownItems ?? []]] as const) {
+    for (const item of list) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      clues.push({ item, scope });
+    }
+  }
+  return clues;
+}
+
+export function parseGameplayPublic(value: unknown, expected: GameplayViewContext): GameplayPublicProjection | null {
   if (!record(value) || !matchesContext(value.context, expected) || !record(value.content)) return null;
   const content = value.content;
   if (!Array.isArray(content.events) || !content.events.every((event) => record(event) &&
@@ -32,7 +61,7 @@ export function parseHostPublic(value: unknown, expected: HostGameplayContext): 
   return content as GameplayPublicProjection;
 }
 
-export function parseHostOwn(value: unknown, expected: HostGameplayContext): GameplayOwnCharacterProjection | null {
+export function parseGameplayOwn(value: unknown, expected: GameplayViewContext): GameplayOwnCharacterProjection | null {
   if (!expected.participantId || !expected.characterId || !record(value) ||
       !matchesContext(value.context, expected) || !record(value.content)) return null;
   const content = value.content;
@@ -57,7 +86,7 @@ export function parseHostOwn(value: unknown, expected: HostGameplayContext): Gam
   return content as GameplayOwnCharacterProjection;
 }
 
-export class HostOwnRequest {
+export class OwnContentRequest {
   private generation = 0;
   private controller: AbortController | null = null;
 
@@ -67,7 +96,7 @@ export class HostOwnRequest {
     this.controller = null;
   }
 
-  async open(expected: HostGameplayContext, fetcher: typeof fetch = fetch): Promise<GameplayOwnCharacterProjection | null> {
+  async open(expected: GameplayViewContext, fetcher: typeof fetch = fetch): Promise<GameplayOwnCharacterProjection | null> {
     this.invalidate();
     const generation = this.generation;
     const controller = new AbortController();
@@ -77,7 +106,7 @@ export class HostOwnRequest {
         method: "POST", cache: "no-store", signal: controller.signal,
       });
       if (!response.ok) return null;
-      const content = parseHostOwn(await response.json(), expected);
+      const content = parseGameplayOwn(await response.json(), expected);
       return !controller.signal.aborted && generation === this.generation ? content : null;
     } catch {
       return null;
@@ -85,4 +114,8 @@ export class HostOwnRequest {
       if (generation === this.generation) this.controller = null;
     }
   }
+}
+
+export class OwnContentLifecycle extends PrivateLifecycle<OwnContentRequest> {
+  constructor() { super(new OwnContentRequest()); }
 }

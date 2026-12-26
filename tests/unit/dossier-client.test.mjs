@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DossierLifecycle, DossierRequest, parseDossier, dossierContextKey, membershipContextKey, syncIdentityChanged, hostVersionMatches } from "../../src/app/dossier-client.ts";
+import { DossierLifecycle, DossierRequest, parseDossier, dossierContextKey, syncIdentityChanged, hostVersionMatches } from "../../src/app/dossier-client.ts";
 
 const projection = {
   character: { id: "role-1", publicName: "Role", archetype: "Archetype", description: "Public" },
@@ -80,14 +80,6 @@ test("suspension aborts and retains open intent until reconciled; context change
 });
 
 test("reconciliation detects party, membership, assignment, eligibility, session and version changes", () => {
-  const member = { partyId: "party", participantId: "member", assignedCharacterId: "role-1", dossierAvailable: true, version: 1 };
-  const original = membershipContextKey([member]);
-  for (const change of [{ partyId: "other" }, { participantId: "other" },
-    { assignedCharacterId: "role-2" }, { assignedCharacterId: null }, { dossierAvailable: false }, { version: 3 }]) {
-    assert.notEqual(membershipContextKey([{ ...member, ...change }]), original);
-  }
-  assert.notEqual(membershipContextKey([]), original);
-  assert.equal(membershipContextKey([member]), original);
   assert.notEqual(dossierContextKey("party", "member", "role-1", true, 1),
     dossierContextKey("party", "member", "role-1", true, 2));
   assert.equal(syncIdentityChanged(null, "session-1"), false);

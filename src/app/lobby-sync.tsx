@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { invalidatePrivateUI, MyCharacter } from "./my-character";
 import { hostVersionMatches, syncIdentityChanged } from "./dossier-client";
 import { StartReadiness } from "./host/start-readiness";
-import { HostGameplay } from "./host/host-gameplay";
+import { ActGameplay } from "./act-gameplay";
 
 const INTERVAL = 5000;
 const MAX_INTERVAL = 30000;
@@ -118,9 +118,9 @@ export function useLobbySync(
   return { reconnecting, refresh };
 }
 
-export function HostLobbySync({ partyId, version, participantId, characterId, dossierAvailable, phase, phaseStartedAt, readiness }: {
+export function HostLobbySync({ partyId, version, participantId, characterId, dossierAvailable, phase, phaseStartedAt, readiness, startEnabled }: {
   partyId: string; version: number; participantId: string | null; characterId: string | null; dossierAvailable: boolean;
-  phase: "LOBBY" | "ACT_1"; phaseStartedAt: string | null;
+  phase: "LOBBY" | "ACT_1"; phaseStartedAt: string | null; startEnabled: boolean;
   readiness: "ready" | "incomplete" | "unavailable" | "already_started" | "stale" | null;
 }) {
   const router = useRouter();
@@ -160,12 +160,13 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
   }, [version, refresh]);
   return <>
     {reconnecting && <p role="status" className="mt-2 text-sm">Reconnecting to the lobby…</p>}
-    {readiness && <StartReadiness key={version} readiness={readiness} validated={validatedVersion === version} />}
+    {readiness && <StartReadiness partyId={partyId} version={version} readiness={readiness}
+      validated={validatedVersion === version} startEnabled={startEnabled} reconciliation={reconciliation} />}
     {phase === "LOBBY" && participantId && <MyCharacter partyId={partyId} participantId={participantId} characterId={characterId}
       available={dossierAvailable} validated={validatedVersion === version} contextVersion={version}
       reconciliation={reconciliation} />}
-    {phase === "ACT_1" && <HostGameplay partyId={partyId} version={version}
+    {phase === "ACT_1" && <ActGameplay key={partyId} audience="host" isHost partyId={partyId} version={version}
       participantId={participantId} characterId={characterId} phaseStartedAt={phaseStartedAt}
-      context={validatedVersion === version ? context : null} />}
+      context={validatedVersion === version ? context : null} reconciliation={reconciliation} />}
   </>;
 }

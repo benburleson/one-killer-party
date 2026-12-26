@@ -352,6 +352,7 @@ test("local published versions create pinned lobbies and project only public met
     const expectedVersion = (await startSnapshot(party1, host))[0].party_version;
     let loads = 0, calls = 0;
     const dependencies = {
+      gate: () => true,
       identity: async () => ({ principalId: host, sessionId: randomSession }),
       snapshot: startSnapshot,
       load: async (ref) => { loads++; return loadTrustedPublishedMystery(ref, store); },

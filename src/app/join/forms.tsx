@@ -2,33 +2,20 @@
 
 import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { LOBBY } from "@/lib/game/phases";
 import { joinParty, redeemRecovery, type GuestFormState } from "./actions";
 import { ClearFragment } from "./clear-fragment";
 import { TurnstileWidget } from "../turnstile-widget";
 import { useLobbySync } from "../lobby-sync";
 import { invalidatePrivateUI, MyCharacter } from "../my-character";
-import { membershipContextKey } from "../dossier-client";
-import { pendingLobbyResolved, pendingLobbyStatus, type PendingLobbyKind } from "./guest-lobby-state";
-type GuestMembership = NonNullable<GuestFormState["membership"]>;
+import { ActGameplay } from "../act-gameplay";
+import {
+  guestContextKey, parseGuestSync, pendingLobbyResolved, pendingLobbyStatus,
+  type GuestMembership, type GuestPartySummary, type PendingLobbyKind,
+} from "./guest-lobby-state";
 
-const button = "rounded bg-amber-300 px-4 py-2 font-semibold text-gray-950 disabled:opacity-50";
+const button = "min-h-11 rounded bg-amber-300 px-4 py-2 font-semibold text-gray-950 disabled:opacity-50";
 const field = "w-full rounded border border-gray-500 bg-gray-900 p-2 text-white";
-
-function validMembership(value: unknown): value is GuestMembership {
-  if (!value || typeof value !== "object") return false;
-  const item = value as Record<string, unknown>;
-  if (typeof item.partyId !== "string" || typeof item.participantId !== "string" ||
-      typeof item.displayName !== "string" || item.status !== LOBBY ||
-      !Number.isSafeInteger(item.participantCount) || !Number.isSafeInteger(item.version) ||
-      (item.version as number) < 0 || typeof item.dossierAvailable !== "boolean") return false;
-  if (item.assignedCharacterId === null) return item.assignedCharacter === null;
-  if (typeof item.assignedCharacterId !== "string" ||
-      !item.assignedCharacter || typeof item.assignedCharacter !== "object") return false;
-  const card = item.assignedCharacter as Record<string, unknown>;
-  return card.id === item.assignedCharacterId && typeof card.publicName === "string" &&
-    typeof card.archetype === "string" && typeof card.description === "string";
-}
+const phaseLabel = { LOBBY: "Lobby", ACT_1: "Act I" } as const;
 
 function WaitingLobby({ membership, refresh, validated, reconciliation }: { membership: GuestMembership; refresh: () => void; validated: boolean; reconciliation: number }) {
   return (
@@ -112,11 +99,9 @@ function JoinForm({
 function RecoveryForm({
   onRecovered,
   onPending,
-  onActiveRecovery,
 }: {
   onRecovered: (membership: NonNullable<GuestFormState["membership"]>) => void;
   onPending: (kind: "joined" | "recovered", target?: GuestFormState["recoveryTarget"]) => void;
-  onActiveRecovery: () => void;
 }) {
   const [state, action, pending] = useActionState(redeemRecovery, {});
   const [verified, setVerified] = useState(false);
@@ -124,9 +109,8 @@ function RecoveryForm({
   useEffect(() => {
     if (state.membership) onRecovered(state.membership);
     else if (state.projectionPending) onPending(state.projectionPending, state.recoveryTarget);
-    else if (state.activeRecovery) onActiveRecovery();
-  }, [state.membership, state.projectionPending, state.recoveryTarget, state.activeRecovery, onRecovered, onPending, onActiveRecovery]);
-  if (state.membership || state.projectionPending || state.activeRecovery) return null;
+  }, [state.membership, state.projectionPending, state.recoveryTarget, onRecovered, onPending]);
+  if (state.membership || state.projectionPending) return null;
   return (
     <form action={action} className="mt-8 space-y-4 border-t border-gray-600 pt-6">
       <h2 className="text-xl font-semibold">Recover a guest session</h2>
@@ -149,25 +133,57 @@ function RecoveryForm({
   );
 }
 
-export function GuestEntry({ existingMemberships, hostSession = false, membershipUnavailable = false }: {
-  existingMemberships: NonNullable<GuestFormState["membership"]>[];
+function ActiveParty({ membership, context, reconciliation }: {
+  membership: GuestMembership; context: string | null; reconciliation: number;
+}) {
+  return <>
+    <section className="mt-6 space-y-2 rounded border border-gray-600 p-4" aria-label="Your party">
+      <p>Playing as {membership.displayName}</p>
+      {membership.assignedCharacter && <p>
+        <strong>{membership.assignedCharacter.publicName}</strong>
+        <span className="text-amber-200"> · {membership.assignedCharacter.archetype}</span>
+      </p>}
+    </section>
+    <ActGameplay key={membership.partyId} audience="player" isHost={membership.isHost}
+      partyId={membership.partyId} version={membership.version} participantId={membership.participantId}
+      characterId={membership.assignedCharacterId} phaseStartedAt={membership.phaseStartedAt}
+      context={context} reconciliation={reconciliation} />
+  </>;
+}
+
+function summaryOf({ partyId, participantId, displayName, status, phaseStartedAt, version }: GuestPartySummary): GuestPartySummary {
+  return { partyId, participantId, displayName, status, phaseStartedAt, version };
+}
+
+export function GuestEntry({ initialParties, initialSelected, requestedPartyId = null, hostSession = false, membershipUnavailable = false }: {
+  initialParties: GuestPartySummary[];
+  initialSelected: GuestMembership | null;
+  requestedPartyId?: string | null;
   hostSession?: boolean;
   membershipUnavailable?: boolean;
 }) {
   const [inviteCode, setInviteCode] = useState("");
-  const [memberships, setMemberships] = useState(existingMemberships);
+  const [parties, setParties] = useState(initialParties);
+  const [selected, setSelected] = useState(initialSelected);
+  // An explicit selection only chooses among this session's own memberships.
+  const [selectedId, setSelectedId] = useState(requestedPartyId);
   const [lostMembership, setLostMembership] = useState(false);
-  const previousMembers = useRef(existingMemberships.map((membership) => membership.participantId));
-  const previousContexts = useRef(membershipContextKey(existingMemberships));
+  const previousMembers = useRef(initialParties.map((party) => party.participantId));
+  const previousContexts = useRef(guestContextKey(initialParties, initialSelected));
   const [recovering, setRecovering] = useState(false);
-  const [activeRecovery, setActiveRecovery] = useState(false);
   const [validated, setValidated] = useState(false);
+  const [context, setContext] = useState<string | null>(null);
   const [reconciliation, setReconciliation] = useState(0);
   const [awaitingLobby, setAwaitingLobby] = useState<PendingLobbyKind | null>(
     membershipUnavailable ? "existing" : null,
   );
   const pendingTarget = useRef<GuestFormState["recoveryTarget"]>(undefined);
   const [syncUnauthorized, setSyncUnauthorized] = useState(false);
+  const select = useCallback((partyId: string) => {
+    setSelectedId(partyId);
+    // Reload and direct revisit resume this party; the identifier is not a secret or a grant.
+    window.history.replaceState(window.history.state, "", `/join?party=${encodeURIComponent(partyId)}`);
+  }, []);
   const joined = useCallback((membership: GuestMembership) => {
     invalidatePrivateUI(true);
     setValidated(false);
@@ -177,8 +193,13 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
     setRecovering(false);
     setAwaitingLobby(null);
     setSyncUnauthorized(false);
-    setMemberships((current) => [...current.filter((item) => item.participantId !== membership.participantId), membership]);
+    setSelected(membership);
+    setParties((current) => [...current.filter((item) => item.partyId !== membership.partyId), summaryOf(membership)]);
   }, []);
+  const recovered = useCallback((membership: GuestMembership) => {
+    joined(membership);
+    select(membership.partyId);
+  }, [joined, select]);
   const pendingProjection = useCallback((kind: "joined" | "recovered", target?: GuestFormState["recoveryTarget"]) => {
     invalidatePrivateUI(true);
     setValidated(false);
@@ -186,30 +207,26 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
     setInviteCode("");
     setSyncUnauthorized(false);
     pendingTarget.current = target;
+    if (target) select(target.partyId);
     setAwaitingLobby(kind);
-  }, []);
-  const completedActiveRecovery = useCallback(() => {
-    invalidatePrivateUI(true);
-    setValidated(false);
-    setRecovering(false);
-    setActiveRecovery(true);
-  }, []);
+  }, [select]);
   const { reconnecting, refresh } = useLobbySync(
-    memberships.length || awaitingLobby ? "/join/sync" : null,
+    parties.length || awaitingLobby ? `/join/sync${selectedId ? `?party=${encodeURIComponent(selectedId)}` : ""}` : null,
     (data) => {
-      if (!data || typeof data !== "object" || !("memberships" in data) ||
-          !Array.isArray(data.memberships) || !data.memberships.every(validMembership)) {
-        throw new Error("Invalid lobby snapshot");
-      }
-      const currentIds = data.memberships.map((membership) => membership.participantId);
-      const contexts = membershipContextKey(data.memberships);
+      const snapshot = parseGuestSync(data);
+      if (!snapshot) throw new Error("Invalid lobby snapshot");
+      const currentIds = snapshot.memberships.map((membership) => membership.participantId);
+      const contexts = guestContextKey(snapshot.memberships, snapshot.selected);
+      // A committed phase, revision, role or membership change clears every private view.
       if (previousContexts.current !== contexts) invalidatePrivateUI(true);
       previousContexts.current = contexts;
       if (previousMembers.current.some((id) => !currentIds.includes(id))) setLostMembership(true);
       previousMembers.current = currentIds;
-      setMemberships(data.memberships);
+      setParties(snapshot.memberships);
+      setSelected(snapshot.selected);
+      setContext(snapshot.context);
       setSyncUnauthorized(false);
-      if (pendingLobbyResolved(awaitingLobby, pendingTarget.current ?? null, data.memberships)) {
+      if (pendingLobbyResolved(awaitingLobby, pendingTarget.current ?? null, snapshot.memberships)) {
         pendingTarget.current = undefined;
         setAwaitingLobby(null);
         setRecovering(false);
@@ -218,23 +235,22 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
       setReconciliation((value) => value + 1);
     },
     () => {
-      setMemberships([]);
+      setParties([]);
+      setSelected(null);
+      setContext(null);
       setLostMembership(true);
       setSyncUnauthorized(true);
       previousMembers.current = [];
     },
     () => setValidated(false),
   );
+  const current = selected && parties.some((party) => party.partyId === selected.partyId) ? selected : null;
+  const others = parties.filter((party) => party.partyId !== current?.partyId);
   return (
     <>
       <ClearFragment onCode={setInviteCode} />
-      {reconnecting && !syncUnauthorized && (memberships.length > 0 || awaitingLobby) && <p role="status" className="mt-4 text-sm">Reconnecting to the lobby…</p>}
+      {reconnecting && !syncUnauthorized && (parties.length > 0 || awaitingLobby) && <p role="status" className="mt-4 text-sm">Reconnecting to the lobby…</p>}
       {lostMembership && <p role="status" className="mt-4">This browser no longer has access to that lobby. Ask the host for help.</p>}
-      {activeRecovery && (
-        <section className="mt-8 space-y-3 rounded border border-amber-300 p-4" role="status">
-          <p>Recovery completed. The game has started; this page does not yet show the active game. Ask your host for help with next steps.</p>
-        </section>
-      )}
       {awaitingLobby && (
         <section className="mt-8 space-y-3 rounded border border-amber-300 p-4" role="status">
           <p>{pendingLobbyStatus(awaitingLobby, syncUnauthorized).message}</p>
@@ -244,14 +260,24 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
           <a href="/join" className="underline">Reload lobby</a>
         </section>
       )}
-      {memberships.length > 0 && (
-        <div className="mt-8 space-y-4">
-          {memberships.map((membership) => (
-            <WaitingLobby key={membership.participantId} membership={membership} refresh={refresh} validated={validated} reconciliation={reconciliation} />
-          ))}
-        </div>
+      {current?.status === "LOBBY" && <div className="mt-8 space-y-4">
+        <WaitingLobby key={current.participantId} membership={current} refresh={refresh} validated={validated} reconciliation={reconciliation} />
+      </div>}
+      {current?.status === "ACT_1" &&
+        <ActiveParty membership={current} context={validated ? context : null} reconciliation={reconciliation} />}
+      {others.length > 0 && !awaitingLobby && (
+        <nav className="mt-8 space-y-2 rounded border border-gray-600 p-4" aria-label={current ? "Your other parties" : "Your parties"}>
+          <h2 className="text-xl font-semibold">{current ? "Your other parties" : "Choose a party"}</h2>
+          <ul className="space-y-2">{others.map((party) => (
+            <li key={party.partyId}>
+              <a className="inline-block min-h-11 break-all py-2 underline" href={`/join?party=${encodeURIComponent(party.partyId)}`}>
+                {party.displayName} · {phaseLabel[party.status]} · {party.partyId}
+              </a>
+            </li>
+          ))}</ul>
+        </nav>
       )}
-      {!memberships.length && !activeRecovery && !awaitingLobby && hostSession && (
+      {!parties.length && !awaitingLobby && hostSession && (
         <section className="mt-8 space-y-4 rounded border border-amber-300 p-4" role="status">
           <h2 className="text-xl font-semibold">Open this invitation in a private window</h2>
           <p>You’re signed in as a host in this browser. To join as a guest without replacing your host session, open the invitation in a private/incognito window or a different browser.</p>
@@ -259,19 +285,19 @@ export function GuestEntry({ existingMemberships, hostSession = false, membershi
           <Link href="/host" className="inline-block underline">Return to host dashboard</Link>
         </section>
       )}
-      {!activeRecovery && !awaitingLobby && !hostSession && (
+      {!awaitingLobby && !hostSession && (
         <section className="mt-6 space-y-4">
           {recovering ? (
-            <RecoveryForm onRecovered={joined} onPending={pendingProjection} onActiveRecovery={completedActiveRecovery} />
-          ) : !memberships.length ? (
+            <RecoveryForm onRecovered={recovered} onPending={pendingProjection} />
+          ) : !parties.length ? (
             <JoinForm code={inviteCode} setCode={setInviteCode} onJoined={joined} onPending={pendingProjection} />
           ) : null}
           <button
             type="button"
-            className="text-sm text-amber-300 underline"
+            className="min-h-11 text-sm text-amber-300 underline"
             onClick={() => setRecovering((value) => !value)}
           >
-            {recovering ? (memberships.length ? "Cancel recovery" : "Join with an invitation code instead") : "Lost access to your guest session? Recover it"}
+            {recovering ? (parties.length ? "Cancel recovery" : "Join with an invitation code instead") : "Lost access to your guest session? Recover it"}
           </button>
         </section>
       )}

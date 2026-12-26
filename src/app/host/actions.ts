@@ -8,11 +8,14 @@ import { originMismatchDetails, parsePartyVersion, safeAuthErrorDetails, validEm
 import { service } from "@/lib/host/service";
 import { forwardedClientAddress } from "@/lib/lobby/core";
 import { lobbyService, rateBucketHash } from "@/lib/lobby/service";
+import { startPartyAndReconcile } from "@/lib/game/start";
+import type { StartReconciliation } from "@/lib/game/readiness-reconciliation";
 import { sameOrigin } from "@/lib/request";
 import { captchaTokenFromForm } from "@/lib/turnstile-token";
 
 export type FormState = { message?: string; result?: IssueResult; link?: string; issuedVersion?: number };
 export type LobbyActionState = { message?: string; token?: string; updated?: boolean; conflict?: boolean };
+export type StartActionState = { outcome?: StartReconciliation["kind"] };
 
 export async function signIn(_state: FormState, form: FormData): Promise<FormState> {
   const neutralResponse = { message: "If sign-in is available, check your email for a link." };
@@ -196,5 +199,27 @@ export async function initiateRecovery(_state: LobbyActionState, form: FormData)
     return { token };
   } catch {
     return { message: "Could not start recovery." };
+  }
+}
+
+/**
+ * Starts Act I for the verified owning host. The browser supplies only the
+ * party, its expected revision and an explicit confirmation; the principal,
+ * pin, roster, phase and timestamp are resolved on the server. The reported
+ * outcome is the canonical state read after the command, never its response
+ * alone, and an uncertain outcome is never replayed here.
+ */
+export async function startParty(_state: StartActionState, form: FormData): Promise<StartActionState> {
+  try {
+    if (!(await sameOrigin())) return { outcome: "unavailable" };
+    const partyId = form.get("partyId");
+    const version = parsePartyVersion(form.get("version"));
+    if (typeof partyId !== "string" || version === null) return { outcome: "unavailable" };
+    const { kind } = await startPartyAndReconcile(partyId, version, form.get("confirm") === "yes");
+    if (kind === "active") revalidatePath(`/host/${partyId}`);
+    return { outcome: kind };
+  } catch {
+    // The command may have run; only a canonical read can say.
+    return { outcome: "unknown" };
   }
 }

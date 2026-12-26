@@ -14,7 +14,6 @@ export type GuestFormState = {
   membership?: GuestMembership;
   projectionPending?: "joined" | "recovered";
   recoveryTarget?: { partyId: string; participantId: string };
-  activeRecovery?: boolean;
 };
 
 type PrincipalResult =
@@ -101,8 +100,9 @@ export async function redeemRecovery(_state: GuestFormState, form: FormData): Pr
       rateBucketHash("recovery", principal.id, forwardedClientAddress(await headers())),
     );
     if (result?.outcome === "recovered") {
+      // Recovery keeps the participant, role and phase, including a started party.
       return result.membership ? { membership: result.membership } :
-        result.active ? { activeRecovery: true } : { projectionPending: "recovered", recoveryTarget: result.recoveryTarget };
+        { projectionPending: "recovered", recoveryTarget: result.recoveryTarget };
     }
   } catch {
     // Keep expired, forged, consumed, cross-party and provider failures indistinguishable.
