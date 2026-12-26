@@ -106,13 +106,29 @@ test("start retry gating fails closed only for an uncertain outcome", () => {
   }
 });
 
-test("unauthorized sync stops the loop and is reported once", async () => {
+test("unauthorized sync resets all shown state, stops the loop and is reported once", async () => {
   const { loop, requests, events, firePoll, settle } = harness();
   loop.reconcile();
   requests[0].respond({}, 401);
   await settle();
   assert.equal(events.unauthorized, 1);
+  assert.deepEqual(events.invalidations, [true], "a terminal denial is a full reset, not a suspension");
   assert.equal(firePoll(), null);
   loop.reconcile();
   assert.equal(requests.length, 1);
+});
+
+test("a 403 sync is a terminal full reset too; a transient failure only suspends", async () => {
+  const denied = harness();
+  denied.loop.reconcile();
+  denied.requests[0].respond({}, 403);
+  await denied.settle();
+  assert.deepEqual(denied.events.invalidations, [true]);
+  assert.equal(denied.events.unauthorized, 1);
+  const transient = harness();
+  transient.loop.reconcile();
+  transient.requests[0].respond({}, 503);
+  await transient.settle();
+  assert.deepEqual(transient.events.invalidations, [false], "last-known public state may stay, marked stale");
+  assert.equal(transient.events.unauthorized, 0);
 });

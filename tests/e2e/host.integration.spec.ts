@@ -225,46 +225,56 @@ test("local host sign-in, party access, isolation and sign-out", async ({ page, 
     await expect(guestPage.getByText("Reconnecting to the lobby…")).toHaveCount(0);
     stage = "coalesced guest refresh keeps the in-flight sync and lets the follow-up win";
     const snapshot = await (await guestPage.request.get("/join/sync")).json();
-    snapshot.memberships[0].assignedCharacterId = null;
-    snapshot.memberships[0].assignedCharacter = null;
-    let firstRequestStarted!: () => void;
-    const firstRequest = new Promise<void>((resolve) => { firstRequestStarted = resolve; });
-    let releaseFirst!: () => void;
-    const firstRelease = new Promise<void>((resolve) => { releaseFirst = resolve; });
-    let firstFinished!: () => void;
-    const firstCompletion = new Promise<void>((resolve) => { firstFinished = resolve; });
+    // The rendered lobby comes from the selected membership; the held response clears its assignment.
+    expect(snapshot.selected?.assignedCharacterId).toBe("vivienne");
+    snapshot.selected.assignedCharacterId = null;
+    snapshot.selected.assignedCharacter = null;
+    const barrier = () => { let open!: () => void; const done = new Promise<void>((resolve) => { open = resolve; }); return { done, open }; };
+    const firstStarted = barrier(), firstReleased = barrier(), firstFinished = barrier();
+    const secondStarted = barrier(), secondReleased = barrier();
     let intercepted = 0;
     let firstDelivered = false;
     await guestPage.route(joinSync, async (route) => {
-      if (++intercepted === 1) {
-        firstRequestStarted();
+      const index = ++intercepted;
+      if (index === 1) {
+        firstStarted.open();
         try {
-          await firstRelease;
+          await firstReleased.done;
           // Fails if the held request was aborted: ordinary triggers must not cancel it.
           await route.fulfill({ json: snapshot });
           firstDelivered = true;
         } catch {
           firstDelivered = false;
         } finally {
-          firstFinished();
+          firstFinished.open();
         }
+      } else if (index === 2) {
+        secondStarted.open();
+        await secondReleased.done;
+        await route.continue();
       } else {
         await route.continue();
       }
     });
     await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
-    await firstRequest;
+    await firstStarted.done;
     // A second refresh while the first is in flight is coalesced into one follow-up.
     await guestPage.getByRole("button", { name: "Refresh assignment" }).click();
-    const freshResponse = guestPage.waitForResponse((response) =>
-      new URL(response.url()).pathname === "/join/sync" && response.status() === 200 && intercepted >= 2);
-    releaseFirst();
-    await firstCompletion;
+    firstReleased.open();
+    await firstFinished.done;
     expect(firstDelivered).toBe(true);
-    await freshResponse;
+    // The follow-up is held, so the held (older) response is what is rendered now.
+    await secondStarted.done;
+    await expect(guestPage.getByText("Waiting for the host to assign your character.")).toBeVisible();
+    await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toHaveCount(0);
     expect(intercepted).toBe(2);
-    // The held snapshot cleared the assignment; the later fresh read restores it.
+    const freshResponse = guestPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/join/sync" && response.status() === 200);
+    secondReleased.open();
+    await freshResponse;
+    // The fresh canonical read restores the assignment.
     await expect(guestPage.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible();
+    expect(intercepted).toBe(2);
     await guestPage.unroute(joinSync);
     const guestPublicHtml = await guestPage.content();
     for (const privateMarker of ["is_murderer", "isMurderer", "privateDossier", "solution"]) {

@@ -120,10 +120,17 @@ export function ActGameplay(props: Props) {
         document.visibilityState !== "visible" || !navigator.onLine) return;
     const generation = lifecycle.begin();
     setOwnState({ key: privateKey, generation, loading: true, content: null, error: false });
-    const content = await lifecycle.request.open({ partyId, version, participantId, characterId, phaseStartedAt, context, isHost });
-    if (!lifecycle.isCurrent(generation)) return;
+    const read = await lifecycle.request.read({ partyId, version, participantId, characterId, phaseStartedAt, context, isHost });
+    if (!lifecycle.isCurrent(generation) || read.kind === "superseded") return;
+    if (read.kind === "denied") {
+      // Authorization was refused: clear everything shown, public included, until a fresh authorized read.
+      close();
+      setPublicState((previous) => publicStateAfter(previous, { kind: "denied" }, stable, key));
+      return;
+    }
+    const content = read.kind === "ok" ? read.content : null;
     setOwnState({ key: privateKey, generation, loading: false, content, error: !content });
-  }, [characterId, context, isHost, lifecycle, participantId, partyId, phaseStartedAt, privateKey, version]);
+  }, [characterId, close, context, isHost, key, lifecycle, participantId, partyId, phaseStartedAt, privateKey, stable, version]);
   useEffect(() => {
     if (context && lifecycle.shouldResume()) {
       void Promise.resolve().then(() => {

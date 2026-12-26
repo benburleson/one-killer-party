@@ -75,7 +75,10 @@ export class LobbySyncLoop {
       if (this.stopped || current !== this.sequence) return;
       if (response.status === 401 || response.status === 403) {
         this.stopped = true;
-        this.invalidate();
+        // Terminal denial: discard all last-known state, public included, before any navigation,
+        // so nothing remains visible if a later refresh cannot complete.
+        this.handlers().invalidate(true);
+        this.handlers().onUnavailable();
         this.handlers().onUnauthorized();
         return;
       }
