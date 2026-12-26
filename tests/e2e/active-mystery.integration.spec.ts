@@ -584,8 +584,12 @@ test("gameplay content is phase-gated and principal-scoped in the browser", asyn
     await recoveredPage.getByRole("button", { name: "Lost access to your guest session? Recover it" }).click();
     await recoveredPage.getByLabel("Recovery credential").fill(credential);
     await verifiedSubmit(recoveredPage, "Recover membership");
-    await expect(recoveredPage.getByText("Recovery completed. The game has started; this page does not yet show the active game. Ask your host for help with next steps.")).toBeVisible();
-    await expect(recoveredPage.getByText("Your display name: Another lobby guest")).toBeVisible();
+    // Recovery after start routes to the recovered ACT_1 membership; the browser's other lobby stays listed.
+    await expect(recoveredPage.getByText("Playing as Gameplay Guest 1", { exact: true })).toBeVisible();
+    await expect(recoveredPage.getByRole("region", { name: "Act I" })
+      .getByRole("heading", { name: "Public announcements" })).toBeVisible();
+    await expect(recoveredPage.getByRole("navigation", { name: "Your other parties" }))
+      .toContainText("Another lobby guest");
     const rebound = await check(recoveredPage, party.partyPath, "own-content");
     expect(rebound.context.participantId).toBe(guestOwn.context.participantId);
     expect(rebound.content).toEqual(guestOwn.content);

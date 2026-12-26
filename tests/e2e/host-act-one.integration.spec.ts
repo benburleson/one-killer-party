@@ -207,7 +207,7 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     });
     expect(started.kind).toBe("started");
     const act = host.getByRole("region", { name: "Act I" });
-    await expect(act.getByRole("heading", { name: "Public opening" })).toBeVisible({ timeout: 20_000 });
+    await expect(act.getByRole("heading", { name: "Public announcements" })).toBeVisible({ timeout: 20_000 });
     await expect(act.getByText(fixture.publicEvents[0].script, { exact: true })).toBeVisible();
     await expect(act.getByText("Synthetic public Act I artifact.", { exact: true })).toBeVisible();
     await expect(act.getByText(fixture.publicEvents[1].script, { exact: true })).toHaveCount(0);
@@ -223,17 +223,22 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     const privateResponse = await ownResponse;
     expect(privateResponse.status()).toBe(200);
     expect(privateResponse.headers()["cache-control"]).toContain("no-store");
-    await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toBeVisible();
     await expect(act.getByRole("heading", { name: "Your private briefing" })).toBeVisible();
     await expect(act.getByText(fixture.murdererBriefing.guiltNotice, { exact: true })).toBeVisible();
-    await act.getByRole("button", { name: "Close", exact: true }).click();
+    // Released character items are shown with the clues, only when deliberately opened.
     await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toHaveCount(0);
-    await act.getByRole("button", { name: "My Character" }).click();
+    await act.getByRole("button", { name: "Show my private clues", exact: true }).click();
+    await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toBeVisible();
+    await act.getByRole("button", { name: "Hide my private clues", exact: true }).click();
+    await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toHaveCount(0);
+    await act.getByRole("button", { name: "Close My Character", exact: true }).click();
+    await expect(act.getByRole("heading", { name: "Your private briefing" })).toHaveCount(0);
+    await act.getByRole("button", { name: "Show my private clues", exact: true }).click();
     await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toBeVisible();
     await host.evaluate(() => window.dispatchEvent(new Event("pagehide")));
     await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toHaveCount(0);
     await host.reload();
-    await expect(act.getByRole("heading", { name: "Public opening" })).toBeVisible();
+    await expect(act.getByRole("heading", { name: "Public announcements" })).toBeVisible();
     await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toHaveCount(0);
 
     const guestRow = host.getByRole("listitem").filter({ has: host.getByText("Act Guest 1", { exact: true }) });
@@ -248,7 +253,10 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     await recovered.getByRole("button", { name: "Lost access to your guest session? Recover it" }).click();
     await recovered.getByLabel("Recovery credential").fill(credential);
     await verifiedSubmit(recovered, "Recover membership");
-    await expect(recovered.getByText(/Recovery completed. The game has started/)).toBeVisible();
+    // Recovery after start routes the new browser to the recovered ACT_1 membership.
+    await expect(recovered.getByText("Playing as Act Guest 1", { exact: true })).toBeVisible();
+    await expect(recovered.getByRole("region", { name: "Act I" })
+      .getByRole("heading", { name: "Public announcements" })).toBeVisible();
     await expect(guests[0].getByText("This browser no longer has access to that lobby. Ask the host for help."))
       .toBeVisible({ timeout: 20_000 });
     await expect(host.getByRole("heading", { name: "Players (8/8)" })).toBeVisible();
