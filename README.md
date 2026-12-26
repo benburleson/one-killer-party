@@ -36,3 +36,7 @@ Use the [dev container](.devcontainer/devcontainer.json) or Codespaces, and foll
 ## Security and maintenance
 
 This repository is public. Never commit private story content, player data, passwords, JWTs, MFA secrets, privileged Supabase credentials or Production backups. Code review, migrations, live Auth configuration and each mystery publication have separate approval gates. For procedures and current operational evidence, consult [Production operations](docs/production-operations.md); do not infer live status from source alone.
+
+## Planned development workflow transition
+
+Gameplay development is paused for the [autonomous workflow transition](docs/autonomous-workflow-transition.md). The [target architecture](docs/architecture/autonomous-development.md) does not change current operational permissions; existing human merge and production gates remain in force until explicit activation.

@@ -7,10 +7,12 @@ import { publishMysteryDefinition, type PublicationBinding } from "../../src/lib
 import { PRIVATE_BUCKET, loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
 import { EIGHT_ROLE_PROTOTYPE_RULES } from "../../src/lib/mystery-content/validate.ts";
 import { SYNTHETIC_SENTINELS, syntheticMysteryPackage } from "../unit/fixtures/synthetic-mystery-package.mjs";
-import { configureTurnstile, signIn, verifiedSubmit } from "./local-auth";
+import { configureTurnstile, createPartyButton, signIn, verifiedSubmit } from "./local-auth";
+import { watchDiagnostics, writeDiagnostics } from "./diagnostics";
 import { isolateLocalRateLimits } from "./local-isolation";
 
 test.beforeEach(isolateLocalRateLimits);
+test.afterEach(writeDiagnostics);
 
 const noAuthSession = { auth: { persistSession: false, autoRefreshToken: false } };
 
@@ -178,7 +180,7 @@ async function testContext(browser: Browser, mobile: boolean) {
     hasTouch: mobile,
   });
   await configureTurnstile(context);
-  return context;
+  return watchDiagnostics(context);
 }
 
 function watchPublicResponses(page: Page) {
@@ -212,7 +214,7 @@ function watchPublicResponses(page: Page) {
 }
 
 async function createParty(page: Page, expectedTitle?: string) {
-  await page.getByRole("button", { name: "Create a Blackwood Affair party" }).click();
+  await (await createPartyButton(page)).click();
   const invite = page.getByRole("region", { name: "New invite" });
   await expect(invite).toBeVisible();
   const code = await invite.locator("strong").textContent();

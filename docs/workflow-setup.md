@@ -23,3 +23,7 @@ This repository uses a **human-supervised issue → Copilot agent → PR → CI 
 For changes to GitHub Actions permissions, Copilot agent permissions, branch rulesets or auto-merge, request owner review first. If a workflow changes, verify it on a fresh PR and observe permissions before relying on it. For protected branches, ensure the agent cannot bypass review or merge by itself. Document evidence instead of preserving a chronological troubleshooting diary.
 
 **Where to look:** [development environments](development-environments.md) for local setup, [agent lifecycle](agent-development-lifecycle.md) for scope and evidence expectations, [production operations](production-operations.md) for live changes and backups, [agent evaluation](agent-evaluation.md) for historical trial evidence.
+
+## Planned transition
+
+See [AW transition](autonomous-workflow-transition.md) for the approved target design and activation gates. This runbook remains authoritative for current operations; the target does not grant automatic merge or production authority yet.

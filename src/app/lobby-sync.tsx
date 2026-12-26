@@ -151,8 +151,13 @@ export function HostLobbySync({ partyId, version, participantId, characterId, do
     () => router.refresh(),
     () => { setValidatedVersion(null); setContext(null); },
   );
-  // A committed change re-rendered this page: confirm the new revision without waiting for the next interval.
-  useEffect(() => { refresh(); }, [version, phase, phaseStartedAt, refresh]);
+  // A new server version arrives unvalidated; check it now instead of waiting for the next poll.
+  const shownVersion = useRef(version);
+  useEffect(() => {
+    if (shownVersion.current === version) return;
+    shownVersion.current = version;
+    refresh();
+  }, [version, refresh]);
   return <>
     {reconnecting && <p role="status" className="mt-2 text-sm">Reconnecting to the lobby…</p>}
     {readiness && <StartReadiness partyId={partyId} version={version} readiness={readiness}

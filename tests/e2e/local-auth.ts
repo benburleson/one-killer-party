@@ -30,8 +30,21 @@ export async function configureTurnstile(context: BrowserContext) {
   });
 }
 
+// Barrier on hydration rather than elapsed time: effect-gated controls are inert until React hydrates.
+export async function hydrated(page: Page) {
+  await expect(page.locator("html[data-hydrated]"), "Page did not hydrate").toBeAttached({ timeout: 30_000 });
+}
+
+export async function createPartyButton(page: Page) {
+  const create = page.getByRole("button", { name: "Create a Blackwood Affair party" });
+  await hydrated(page);
+  await expect(create, "Party creation did not become ready after hydration").toBeEnabled({ timeout: 30_000 });
+  return create;
+}
+
 export async function verifiedSubmit(page: Page, label: string) {
   const submit = page.getByRole("button", { name: label });
+  await hydrated(page);
   await expect(submit, `Local form "${label}" did not become ready`).toBeEnabled({ timeout: 30_000 });
   await submit.click();
 }
@@ -40,6 +53,7 @@ export async function verifiedSubmit(page: Page, label: string) {
 export async function requestMagicLink(page: Page) {
   const mailbox = `host-${randomUUID()}@example.test`;
   await page.goto("/host");
+  await hydrated(page);
   await page.getByLabel("Email address").fill(mailbox);
   await verifiedSubmit(page, "Send sign-in link");
   await expect(page.getByText("If sign-in is available, check your email for a link.")).toBeVisible();

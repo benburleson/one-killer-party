@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { GeistSans as geistSans } from "geist/font/sans";
 import { GeistMono as geistMono } from "geist/font/mono";
 import { Suspense } from "react";
+import { HydrationMarker } from "./hydration-marker";
 import { Telemetry } from "./telemetry";
 import "./globals.css";
 
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <body className="min-h-full flex flex-col">
         {children}
+        <HydrationMarker />
         <Suspense fallback={null}><Telemetry /></Suspense>
       </body>
     </html>
