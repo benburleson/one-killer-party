@@ -121,3 +121,23 @@ test("a denied public refresh clears content that was shown; transient failures 
     assert.equal(publicStateAfter(shown, read, "other-party", "key").content, null, "never across party views");
   }
 });
+
+test("a denied private read is distinguished from a transient failure", async () => {
+  const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
+  const request = new HostOwnRequest();
+  assert.equal((await request.read(expected, reply(200, { context, content: ownContent }))).kind, "ok");
+  for (const status of [401, 403, 404]) {
+    assert.deepEqual(await request.read(expected, reply(status, { error: "Content unavailable" })), { kind: "denied" }, String(status));
+  }
+  assert.deepEqual(await request.read(expected, reply(200, { context: { ...context, participantId: "other" }, content: ownContent })),
+    { kind: "denied" }, "a response for another view context");
+  for (const fetcher of [reply(503, {}), async () => { throw new TypeError("offline"); }]) {
+    assert.deepEqual(await request.read(expected, fetcher), { kind: "unavailable" });
+  }
+  // A superseded read reports nothing, so it can neither show nor clear content.
+  let release;
+  const pending = request.read(expected, () => new Promise((resolve) => { release = resolve; }));
+  request.invalidate();
+  release(new Response(JSON.stringify({ error: "Content unavailable" }), { status: 404 }));
+  assert.deepEqual(await pending, { kind: "superseded" });
+});

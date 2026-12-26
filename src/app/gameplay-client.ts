@@ -97,24 +97,42 @@ export class OwnContentRequest {
   }
 
   async open(expected: GameplayViewContext, fetcher: typeof fetch = fetch): Promise<GameplayOwnCharacterProjection | null> {
+    const read = await this.read(expected, fetcher);
+    return read.kind === "ok" ? read.content : null;
+  }
+
+  /**
+   * Deliberate private read. A denial (not authorized, foreign origin, or a
+   * response for a different view context) is distinguished from a transient
+   * failure so the view can clear everything it has shown.
+   */
+  async read(expected: GameplayViewContext, fetcher: typeof fetch = fetch): Promise<GameplayOwnRead> {
     this.invalidate();
     const generation = this.generation;
     const controller = new AbortController();
     this.controller = controller;
+    const current = () => !controller.signal.aborted && generation === this.generation;
     try {
       const response = await fetcher(`/api/lobby/${encodeURIComponent(expected.partyId)}/own-content`, {
         method: "POST", cache: "no-store", signal: controller.signal,
       });
-      if (!response.ok) return null;
+      if (!current()) return { kind: "superseded" };
+      if (response.status === 401 || response.status === 403 || response.status === 404) return { kind: "denied" };
+      if (!response.ok) return { kind: "unavailable" };
       const content = parseGameplayOwn(await response.json(), expected);
-      return !controller.signal.aborted && generation === this.generation ? content : null;
+      if (!current()) return { kind: "superseded" };
+      return content ? { kind: "ok", content } : { kind: "denied" };
     } catch {
-      return null;
+      return current() ? { kind: "unavailable" } : { kind: "superseded" };
     } finally {
       if (generation === this.generation) this.controller = null;
     }
   }
 }
+
+export type GameplayOwnRead =
+  | Readonly<{ kind: "ok"; content: GameplayOwnCharacterProjection }>
+  | Readonly<{ kind: "denied" | "unavailable" | "superseded" }>;
 
 export class OwnContentLifecycle extends PrivateLifecycle<OwnContentRequest> {
   constructor() { super(new OwnContentRequest()); }

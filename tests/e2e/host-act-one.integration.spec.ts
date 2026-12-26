@@ -117,6 +117,9 @@ async function testContext(browser: Browser, mobile: boolean) {
   return watchDiagnostics(context);
 }
 
+// Guest sync carries the selected party as a query parameter; match on the path alone.
+const joinSync = (url: URL) => url.pathname === "/join/sync";
+
 test("host readiness, Act I views and active recovery use synthetic trusted state", async ({ browser }, testInfo) => {
   test.setTimeout(300_000);
   const contexts: BrowserContext[] = [];
@@ -241,6 +244,13 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     await expect(act.getByRole("heading", { name: "Public announcements" })).toBeVisible();
     await expect(act.getByText("PRIVATE-HOST-ACT-ONE", { exact: true })).toHaveCount(0);
 
+    // The guest's own browser shows public narration after the committed start.
+    const oldGuestAct = guests[0].getByRole("region", { name: "Act I" });
+    await expect(oldGuestAct.getByText(fixture.publicEvents[0].script, { exact: true })).toBeVisible({ timeout: 20_000 });
+    // Freeze that browser's sync on its last authorized snapshot, so only the private-read denial below can clear it.
+    const lastAuthorizedSync = await (await guests[0].request.get(`/join/sync?party=${partyId}`)).json();
+    await guests[0].route(joinSync, (route) => route.fulfill({ json: lastAuthorizedSync }));
+
     const guestRow = host.getByRole("listitem").filter({ has: host.getByText("Act Guest 1", { exact: true }) });
     await guestRow.getByLabel("I have deliberately confirmed this guest’s identity out of band.").check();
     await guestRow.getByRole("button", { name: "Start guest recovery" }).click();
@@ -257,6 +267,15 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     await expect(recovered.getByText("Playing as Act Guest 1", { exact: true })).toBeVisible();
     await expect(recovered.getByRole("region", { name: "Act I" })
       .getByRole("heading", { name: "Public announcements" })).toBeVisible();
+    // The old browser's deliberate private read is now denied: public and private content clear at once.
+    const deniedRead = guests[0].waitForResponse((response) =>
+      /^\/api\/lobby\/[^/]+\/own-content$/.test(new URL(response.url()).pathname));
+    await oldGuestAct.getByRole("button", { name: "My Character" }).click();
+    expect((await deniedRead).status()).toBe(404);
+    await expect(oldGuestAct.getByText("This page no longer has access to this party’s content.", { exact: false })).toBeVisible();
+    await expect(oldGuestAct.getByText(fixture.publicEvents[0].script, { exact: true })).toHaveCount(0);
+    await expect(oldGuestAct.getByText("Synthetic public Act I artifact.", { exact: true })).toHaveCount(0);
+    await guests[0].unroute(joinSync);
     await expect(guests[0].getByText("This browser no longer has access to that lobby. Ask the host for help."))
       .toBeVisible({ timeout: 20_000 });
     await expect(host.getByRole("heading", { name: "Players (8/8)" })).toBeVisible();
