@@ -119,3 +119,45 @@ export class OwnContentRequest {
 export class OwnContentLifecycle extends PrivateLifecycle<OwnContentRequest> {
   constructor() { super(new OwnContentRequest()); }
 }
+
+export type GameplayPublicRead =
+  | Readonly<{ kind: "ok"; content: GameplayPublicProjection }>
+  | Readonly<{ kind: "denied" | "unavailable" }>;
+
+/**
+ * Automatic public read. A denial (not authorized, foreign origin, or a
+ * response for a different view context) is never treated as a transient
+ * failure: last-known public content must not survive it.
+ */
+export async function readGameplayPublic(
+  expected: GameplayViewContext, signal: AbortSignal, fetcher: typeof fetch = fetch,
+): Promise<GameplayPublicRead> {
+  let response: Response;
+  try {
+    response = await fetcher(`/api/lobby/${encodeURIComponent(expected.partyId)}/public-content`, {
+      method: "POST", cache: "no-store", signal,
+    });
+  } catch {
+    return { kind: "unavailable" };
+  }
+  if (response.status === 401 || response.status === 403 || response.status === 404) return { kind: "denied" };
+  if (!response.ok) return { kind: "unavailable" };
+  let body: unknown;
+  try { body = await response.json(); } catch { return { kind: "unavailable" }; }
+  const content = parseGameplayPublic(body, expected);
+  return content ? { kind: "ok", content } : { kind: "denied" };
+}
+
+export type GameplayPublicState = Readonly<{
+  stable: string; key: string; content: GameplayPublicProjection | null;
+  status: "loading" | "ready" | "error" | "denied";
+}>;
+
+/** Last-known public content survives only a transient failure for the same party view. */
+export function publicStateAfter(
+  previous: GameplayPublicState | null, read: GameplayPublicRead, stable: string, key: string,
+): GameplayPublicState {
+  if (read.kind === "ok") return { stable, key, content: read.content, status: "ready" };
+  if (read.kind === "denied") return { stable, key, content: null, status: "denied" };
+  return { stable, key, status: "error", content: previous?.stable === stable ? previous.content : null };
+}

@@ -94,3 +94,30 @@ test("the act notice is one generic sentence and private intent survives suspens
   lifecycle.close();
   assert.equal(lifecycle.shouldResume(), false);
 });
+
+test("a denied public refresh clears content that was shown; transient failures keep it marked stale", async () => {
+  const { readGameplayPublic, publicStateAfter } = await import("../../src/app/gameplay-client.ts");
+  const signal = new AbortController().signal;
+  const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
+  const ok = await readGameplayPublic(expected, signal, reply(200, { context, content: publicContent }));
+  assert.equal(ok.kind, "ok");
+  const shown = publicStateAfter(null, ok, "stable", "key");
+  assert.deepEqual(shown, { stable: "stable", key: "key", content: publicContent, status: "ready" });
+  for (const status of [401, 403, 404]) {
+    const read = await readGameplayPublic(expected, signal, reply(status, { error: "Content unavailable" }));
+    assert.deepEqual(read, { kind: "denied" }, String(status));
+    assert.deepEqual(publicStateAfter(shown, read, "stable", "key"),
+      { stable: "stable", key: "key", content: null, status: "denied" }, String(status));
+  }
+  const otherContext = await readGameplayPublic(expected, signal,
+    reply(200, { context: { ...context, participantId: "other" }, content: publicContent }));
+  assert.deepEqual(otherContext, { kind: "denied" }, "a response for another view context is not shown");
+  for (const fetcher of [reply(503, {}), reply(500, {}), async () => { throw new TypeError("offline"); },
+    async () => new Response("not json", { status: 200 })]) {
+    const read = await readGameplayPublic(expected, signal, fetcher);
+    assert.deepEqual(read, { kind: "unavailable" });
+    assert.deepEqual(publicStateAfter(shown, read, "stable", "key").content, publicContent);
+    assert.equal(publicStateAfter(shown, read, "stable", "key").status, "error");
+    assert.equal(publicStateAfter(shown, read, "other-party", "key").content, null, "never across party views");
+  }
+});

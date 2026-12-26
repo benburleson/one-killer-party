@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { startParty, type StartActionState } from "./actions";
+import { startAwaitingCanonical } from "./start-retry";
 
 type Readiness = "ready" | "incomplete" | "unavailable" | "already_started" | "stale";
 
@@ -15,12 +16,16 @@ const messages: Partial<Record<NonNullable<StartActionState["outcome"]>, string>
   unknown: "The start could not be confirmed. Do not start again yet: check the party status first.",
 };
 
-export function StartReadiness({ partyId, version, readiness, validated, startEnabled, reconciliation }: {
+export function StartReadiness({ partyId, version, readiness, validated, startEnabled, reconciliation, reconciled, resync }: {
   partyId: string; version: number; readiness: Readiness; validated: boolean;
   /** Display only; the server checks its own release gate on every start. */
   startEnabled: boolean;
   /** Increments after each sync that confirmed this exact party revision. */
   reconciliation: number;
+  /** The current confirmed-sync count, including updates not yet rendered. */
+  reconciled: () => number;
+  /** Discards any in-flight sync and reads the party again. */
+  resync: () => void;
 }) {
   // A review belongs to one party revision; a changed roster must be reviewed again.
   const [review, setReview] = useState<{ version: number; confirmed: boolean } | null>(null);
@@ -32,7 +37,11 @@ export function StartReadiness({ partyId, version, readiness, validated, startEn
     // A lost response is an unknown outcome, never a failure that invites a blind retry.
     let result: StartActionState;
     try { result = await startParty(previous, form); } catch { result = { outcome: "unknown" }; }
-    setCheckedAt(reconciliation);
+    if (result.outcome === "unknown") {
+      // Count only syncs read after this outcome: a poll that was in flight may predate the commit.
+      setCheckedAt(reconciled());
+      resync();
+    }
     setReview((current) => current && { ...current, confirmed: false });
     return result;
   }, {});
@@ -40,7 +49,7 @@ export function StartReadiness({ partyId, version, readiness, validated, startEn
     if (state.outcome === "active" || state.outcome === "conflict") router.refresh();
   }, [state, router]);
   // After an uncertain outcome, wait for a later canonical sync before another deliberate attempt.
-  const awaitingCanonical = state.outcome === "unknown" && checkedAt !== null && reconciliation <= checkedAt;
+  const awaitingCanonical = startAwaitingCanonical(state.outcome, checkedAt, reconciliation);
   const ready = readiness === "ready";
   return <section className="mt-8 space-y-3" aria-label="Start readiness">
     <h2 className="text-xl font-semibold">Start readiness</h2>
