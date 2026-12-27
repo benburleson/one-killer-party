@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { GameplayOwnCharacterProjection } from "@/lib/mystery-content/gameplay-projection";
 import { INVALIDATE_PRIVATE_UI } from "./my-character";
 import {
-  ACT_ONE_NOTICE, ITEM_KIND_LABELS, OwnContentLifecycle, cumulativeClues, publicStateAfter, readGameplayPublic,
+  ACT_ONE_NOTICE, ITEM_KIND_LABELS, OwnContentLifecycle, PublicContentRequest, cumulativeClues, publicStateAfter,
   type GameplayPublicState, type GameplayViewContext,
 } from "./gameplay-client";
 
@@ -37,6 +37,7 @@ export function ActGameplay(props: Props) {
   const privateKey = JSON.stringify([stable, version]);
   const key = JSON.stringify([privateKey, context, isHost]);
   const [lifecycle] = useState(() => new OwnContentLifecycle());
+  const [publicRequest] = useState(() => new PublicContentRequest());
   const [publicState, setPublicState] = useState<PublicState | null>(null);
   const [publicAttempt, setPublicAttempt] = useState(0);
   const [ownState, setOwnState] = useState<OwnState | null>(null);
@@ -63,8 +64,12 @@ export function ActGameplay(props: Props) {
     const invalidate = (event: Event) => {
       if (event instanceof CustomEvent && event.detail?.reset) {
         // Identity, party, phase or revision changed: nothing last-known may remain.
+        // Reject any public read begun before the reset, then read again for the current context:
+        // a reset that leaves this party's view unchanged must not strand it without content.
         close();
+        publicRequest.invalidate();
         setPublicState(null);
+        setPublicAttempt((n) => n + 1);
       } else suspend();
     };
     const visibility = () => { if (document.visibilityState !== "visible") suspend(); };
@@ -83,7 +88,7 @@ export function ActGameplay(props: Props) {
       document.removeEventListener("visibilitychange", visibility);
       lifecycle.close();
     };
-  }, [lifecycle, close, privateKey]);
+  }, [lifecycle, close, privateKey, publicRequest]);
 
   useEffect(() => {
     if (audience !== "host") return;
@@ -95,14 +100,13 @@ export function ActGameplay(props: Props) {
 
   useEffect(() => {
     if (!context) return;
-    const controller = new AbortController();
     const expected = { partyId, version, participantId, characterId, phaseStartedAt, context, isHost };
     const load = async () => {
       setPublicState((previous) => ({
         stable, key, status: "loading", content: previous?.stable === stable ? previous.content : null,
       }));
-      const read = await readGameplayPublic(expected, controller.signal);
-      if (controller.signal.aborted) return;
+      const read = await publicRequest.read(expected);
+      if (read.kind === "superseded") return;
       if (read.kind === "denied") {
         // Authorization was refused: nothing last-known, public or private, may remain visible.
         close();
@@ -110,8 +114,8 @@ export function ActGameplay(props: Props) {
       setPublicState((previous) => publicStateAfter(previous, read, stable, key));
     };
     void load();
-    return () => controller.abort();
-  }, [partyId, version, participantId, characterId, phaseStartedAt, context, isHost, stable, key, publicAttempt, close]);
+    return () => publicRequest.invalidate();
+  }, [partyId, version, participantId, characterId, phaseStartedAt, context, isHost, stable, key, publicAttempt, close, publicRequest]);
 
   const sections = openState?.key === privateKey ? openState.sections : NO_SECTIONS;
   const own = ownState?.key === privateKey && lifecycle.isCurrent(ownState.generation) ? ownState : null;
@@ -125,12 +129,13 @@ export function ActGameplay(props: Props) {
     if (read.kind === "denied") {
       // Authorization was refused: clear everything shown, public included, until a fresh authorized read.
       close();
+      publicRequest.invalidate();
       setPublicState((previous) => publicStateAfter(previous, { kind: "denied" }, stable, key));
       return;
     }
     const content = read.kind === "ok" ? read.content : null;
     setOwnState({ key: privateKey, generation, loading: false, content, error: !content });
-  }, [characterId, close, context, isHost, key, lifecycle, participantId, partyId, phaseStartedAt, privateKey, stable, version]);
+  }, [characterId, close, context, isHost, key, lifecycle, participantId, partyId, phaseStartedAt, privateKey, publicRequest, stable, version]);
   useEffect(() => {
     if (context && lifecycle.shouldResume()) {
       void Promise.resolve().then(() => {
