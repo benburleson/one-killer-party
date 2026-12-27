@@ -250,6 +250,12 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     // Freeze that browser's sync on its last authorized snapshot, so only the private-read denial below can clear it.
     const lastAuthorizedSync = await (await guests[0].request.get(`/join/sync?party=${partyId}`)).json();
     await guests[0].route(joinSync, (route) => route.fulfill({ json: lastAuthorizedSync }));
+    // An authorized public response, kept to be delivered late after a denial below.
+    const authorizedPublic = await guests[0].request.post(`/api/lobby/${partyId}/public-content`, {
+      headers: { origin: "http://127.0.0.1:3000" },
+    });
+    expect(authorizedPublic.status()).toBe(200);
+    const authorizedPublicBody = await authorizedPublic.json();
 
     const guestRow = host.getByRole("listitem").filter({ has: host.getByText("Act Guest 1", { exact: true }) });
     await guestRow.getByLabel("I have deliberately confirmed this guest’s identity out of band.").check();
@@ -275,6 +281,35 @@ test("host readiness, Act I views and active recovery use synthetic trusted stat
     await expect(oldGuestAct.getByText("This page no longer has access to this party’s content.", { exact: false })).toBeVisible();
     await expect(oldGuestAct.getByText(fixture.publicEvents[0].script, { exact: true })).toHaveCount(0);
     await expect(oldGuestAct.getByText("Synthetic public Act I artifact.", { exact: true })).toHaveCount(0);
+
+    // A public read still in flight when access is denied cannot restore content when it arrives late.
+    const publicRead = (url: URL) => /^\/api\/lobby\/[^/]+\/public-content$/.test(url.pathname);
+    let releasePublic = () => {};
+    const publicReleased = new Promise<void>((resolve) => { releasePublic = resolve; });
+    let publicHeld = () => {};
+    const heldPublic = new Promise<void>((resolve) => { publicHeld = resolve; });
+    let publicDelivered = () => {};
+    const deliveredPublic = new Promise<void>((resolve) => { publicDelivered = resolve; });
+    await guests[0].route(publicRead, async (route) => {
+      publicHeld();
+      await publicReleased;
+      await route.fulfill({ json: authorizedPublicBody }).catch(() => {});
+      publicDelivered();
+    });
+    await oldGuestAct.getByRole("button", { name: "Retry" }).click();
+    await heldPublic;
+    const deniedAgain = guests[0].waitForResponse((response) =>
+      /^\/api\/lobby\/[^/]+\/own-content$/.test(new URL(response.url()).pathname));
+    await oldGuestAct.getByRole("button", { name: "My Character" }).click();
+    expect((await deniedAgain).status()).toBe(404);
+    await expect(oldGuestAct.getByText("This page no longer has access to this party’s content.", { exact: false })).toBeVisible();
+    releasePublic();
+    await deliveredPublic;
+    await guests[0].waitForTimeout(500);
+    await expect(oldGuestAct.getByText("This page no longer has access to this party’s content.", { exact: false })).toBeVisible();
+    await expect(oldGuestAct.getByText(fixture.publicEvents[0].script, { exact: true })).toHaveCount(0);
+    await expect(oldGuestAct.getByText("Synthetic public Act I artifact.", { exact: true })).toHaveCount(0);
+    await guests[0].unroute(publicRead);
     await guests[0].unroute(joinSync);
     await expect(guests[0].getByText("This browser no longer has access to that lobby. Ask the host for help."))
       .toBeVisible({ timeout: 20_000 });

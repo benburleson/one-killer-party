@@ -141,3 +141,30 @@ test("a denied private read is distinguished from a transient failure", async ()
   release(new Response(JSON.stringify({ error: "Content unavailable" }), { status: 404 }));
   assert.deepEqual(await pending, { kind: "superseded" });
 });
+
+test("an invalidated public read cannot restore content, even when its response arrives successfully", async () => {
+  const { PublicContentRequest } = await import("../../src/app/gameplay-client.ts");
+  const success = () => new Response(JSON.stringify({ context, content: publicContent }), { status: 200 });
+  const request = new PublicContentRequest();
+  assert.deepEqual(await request.read(expected, async () => success()), { kind: "ok", content: publicContent });
+
+  // A delayed authorized response released after invalidation (for example a private denial) is rejected.
+  let release;
+  let signal;
+  const delayed = request.read(expected, (_url, init) => {
+    signal = init.signal;
+    return new Promise((resolve) => { release = resolve; });
+  });
+  request.invalidate();
+  assert.equal(signal.aborted, true, "the in-flight read is aborted");
+  release(success());
+  assert.deepEqual(await delayed, { kind: "superseded" });
+
+  // A newer read supersedes an older one, whatever order the responses arrive in.
+  let releaseOld;
+  const older = request.read(expected, () => new Promise((resolve) => { releaseOld = resolve; }));
+  const newer = request.read(expected, async () => success());
+  assert.deepEqual(await newer, { kind: "ok", content: publicContent });
+  releaseOld(success());
+  assert.deepEqual(await older, { kind: "superseded" });
+});

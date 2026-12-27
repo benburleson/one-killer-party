@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page, type Response } from "@playwright/test";
 import { startGame } from "../../src/lib/game/start-core.ts";
 import { publishMysteryDefinition, type PublicationBinding } from "../../src/lib/mystery-content/publication.ts";
 import { PRIVATE_BUCKET, loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
@@ -590,6 +590,27 @@ test("gameplay content is phase-gated and principal-scoped in the browser", asyn
       .getByRole("heading", { name: "Public announcements" })).toBeVisible();
     await expect(recoveredPage.getByRole("navigation", { name: "Your other parties" }))
       .toContainText("Another lobby guest");
+    // A roster change in the other party resets private views but must not strand this party's public content.
+    const recoveredAct = recoveredPage.getByRole("region", { name: "Act I" });
+    const openingScript = packageDefinition.publicEvents[0].script;
+    await expect(recoveredAct.getByText(openingScript, { exact: true })).toBeVisible({ timeout: 20_000 });
+    const otherPartyId = otherParty.partyPath.split("/").pop()!;
+    const otherVersion = async (response: Response) => {
+      if (new URL(response.url()).pathname !== "/join/sync" || !response.ok()) return null;
+      const body = await response.json().catch(() => null);
+      return body?.memberships?.find((entry: { partyId: string }) => entry.partyId === otherPartyId)?.version ?? null;
+    };
+    const otherBefore = await otherVersion(await recoveredPage.waitForResponse(
+      async (response) => await otherVersion(response) !== null, { timeout: 15_000 }));
+    const otherRosterChanged = recoveredPage.waitForResponse(async (response) => {
+      const version = await otherVersion(response);
+      return version !== null && version !== otherBefore;
+    }, { timeout: 30_000 });
+    const thirdGuest = await joinAsGuest(browser, otherParty.code, "Third lobby guest", mobile);
+    contexts.push(thirdGuest.context);
+    await otherRosterChanged;
+    await expect(recoveredAct.getByText(openingScript, { exact: true })).toBeVisible();
+    await expect(recoveredAct.getByText("Checking public content…", { exact: true })).toHaveCount(0);
     const rebound = await check(recoveredPage, party.partyPath, "own-content");
     expect(rebound.context.participantId).toBe(guestOwn.context.participantId);
     expect(rebound.content).toEqual(guestOwn.content);

@@ -166,6 +166,35 @@ export async function readGameplayPublic(
   return content ? { kind: "ok", content } : { kind: "denied" };
 }
 
+/**
+ * The page's single automatic public read. invalidate() aborts the read in
+ * flight and rejects any read begun before it, so a delayed response cannot
+ * restore content after an authorization denial or a full reset.
+ */
+export class PublicContentRequest {
+  private generation = 0;
+  private controller: AbortController | null = null;
+
+  invalidate() {
+    this.generation++;
+    this.controller?.abort();
+    this.controller = null;
+  }
+
+  async read(
+    expected: GameplayViewContext, fetcher: typeof fetch = fetch,
+  ): Promise<GameplayPublicRead | Readonly<{ kind: "superseded" }>> {
+    this.invalidate();
+    const generation = this.generation;
+    const controller = new AbortController();
+    this.controller = controller;
+    const read = await readGameplayPublic(expected, controller.signal, fetcher);
+    if (generation !== this.generation) return { kind: "superseded" };
+    this.controller = null;
+    return read;
+  }
+}
+
 export type GameplayPublicState = Readonly<{
   stable: string; key: string; content: GameplayPublicProjection | null;
   status: "loading" | "ready" | "error" | "denied";
