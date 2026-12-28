@@ -82,7 +82,17 @@ are authoritative for the individual checks.
 ```sh
 npm run local:supabase -- database
 npm run local:supabase -- browser --runs=3
+npm run local:supabase -- browser --start-enabled
 ```
+
+The default browser runs keep the start release gate `GAME_START_ENABLED` off,
+even if it is set in your shell, and check that start shows as turned off.
+`--start-enabled` is the only way to turn it on: it starts the app with the gate
+set to `true` against the disposable local stack and runs just the gate-enabled
+suite ([`*.gate.spec.ts`](../tests/e2e/start-enabled.gate.spec.ts)), where the
+host confirms and starts Act I through the real host action. The Playwright
+config refuses the variable in any other run. Until CI runs this suite, run it
+locally before relying on the enabled path.
 
 [`scripts/local-supabase.mjs`](../scripts/local-supabase.mjs) owns local-only
 target verification, reset, credential configuration, validation and cleanup.

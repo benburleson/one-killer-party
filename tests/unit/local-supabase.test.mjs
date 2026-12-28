@@ -43,11 +43,15 @@ test("rejected preflight never acquires or cleans up a local stack", () => {
 
 test("repeatability is explicit, bounded and cannot turn into blanket retries", () => {
   assert.deepEqual(options(["browser", "--runs=3", "--", "-g", "My Character"]), {
-    mode: "browser", runs: 3, reuse: false, browserArgs: ["-g", "My Character"],
+    mode: "browser", runs: 3, reuse: false, browserArgs: ["-g", "My Character"], startEnabled: false,
+  });
+  assert.deepEqual(options(["browser", "--reuse", "--start-enabled"]), {
+    mode: "browser", runs: 1, reuse: true, browserArgs: [], startEnabled: true,
   });
   for (const argv of [
     ["browser", "--runs=4"], ["browser", "--", "--retries=3"],
     ["browser", "--", "--workers=4"], ["database", "--runs=3"], ["remote"],
+    ["database", "--start-enabled"], ["prepare", "--start-enabled"], ["browser", "--start-enabled=true"],
   ]) assert.throws(() => options(argv));
 });
 

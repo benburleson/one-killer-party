@@ -179,17 +179,20 @@ export function options(argv) {
   const separator = flags.indexOf("--");
   const own = separator < 0 ? flags : flags.slice(0, separator);
   const browserArgs = separator < 0 ? [] : flags.slice(separator + 1);
-  if (own.some(flag => !["--reuse", "--runs=1", "--runs=3"].includes(flag)) ||
+  if (own.some(flag => !["--reuse", "--runs=1", "--runs=3", "--start-enabled"].includes(flag)) ||
       !["database", "browser"].includes(mode) && own.length ||
-      mode !== "browser" && (browserArgs.length || own.some(flag => flag.startsWith("--runs="))) ||
+      mode !== "browser" && (browserArgs.length || own.some(flag => flag.startsWith("--runs=") || flag === "--start-enabled")) ||
       browserArgs.length && (browserArgs.length !== 2 || !["-g", "--grep"].includes(browserArgs[0]))) {
     throw new Error("Unsupported local validation options");
   }
-  return { mode, reuse: own.includes("--reuse"), runs: own.includes("--runs=3") ? 3 : 1, browserArgs };
+  return {
+    mode, reuse: own.includes("--reuse"), runs: own.includes("--runs=3") ? 3 : 1, browserArgs,
+    startEnabled: own.includes("--start-enabled"),
+  };
 }
 
 export async function main(argv) {
-  const { mode, reuse, runs, browserArgs } = options(argv);
+  const { mode, reuse, runs, browserArgs, startEnabled } = options(argv);
   if (mode === "stop") return stop();
   if (mode === "reserve-ci-ports") return reserveCiPorts();
   if (mode === "environment") {
@@ -205,6 +208,9 @@ export async function main(argv) {
   try {
     const local = reuse ? environment() : await prepare(() => { ownsStack = true; });
     const env = { ...process.env, ...local };
+    // The start release gate is never inherited: it is off unless this run explicitly enables it.
+    delete env.GAME_START_ENABLED;
+    if (startEnabled) env.GAME_START_ENABLED = "true";
     if (mode === "prepare") return;
     if (mode === "database") {
       run("npx", ["supabase", "test", "db", "--local"], env);
@@ -214,7 +220,11 @@ export async function main(argv) {
       run("npm", ["run", "build"], env);
       for (let index = 1; index <= runs; index++) {
         console.log(`Browser validation: run ${index}/${runs}; ${index === 1 && ownsStack ? "clean setup" : "stack reuse"}; no retries`);
-        run("npm", ["run", "test:e2e", "--", "--project=integration-desktop", "--project=integration-mobile", "--retries=0", ...browserArgs], env);
+        const projects = startEnabled
+          ? ["--project=gate-enabled-desktop", "--project=gate-enabled-mobile"]
+          : ["--project=integration-desktop", "--project=integration-mobile"];
+        console.log(`Browser validation: start release gate ${startEnabled ? "enabled (disposable local stack only)" : "off (default)"}`);
+        run("npm", ["run", "test:e2e", "--", ...projects, "--retries=0", ...browserArgs], env);
       }
     }
   } catch (error) {

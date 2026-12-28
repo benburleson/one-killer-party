@@ -146,9 +146,13 @@ code does not approve enabling it.
 Prerequisites, in order, before an owner approves enabling it anywhere other
 than a disposable stack:
 
-1. **Validation.** The enabled path through the real host action is not yet
-   covered end to end by automated browser tests (review finding F5 on #86).
-   Complete that first.
+1. **Validation.** The gate-enabled browser suite
+   (`npm run local:supabase -- browser --start-enabled`) must pass on the
+   commit being deployed. On a disposable local stack it confirms and starts Act I
+   through the real host action, then checks that host and guests reach Act I,
+   that admission closes, that the start commits exactly once, and that a guest
+   reload resumes. The default suites keep checking that start is off when the
+   gate is unset. This automated check does not replace the smoke checks below.
 2. **Migrations.** After backing up the database and private Storage, the owner
    applies the approved additive migrations in this order, checking the target's
    actual history first: `20261126000000` active mystery lobbies,
