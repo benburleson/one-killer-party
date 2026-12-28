@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page, type Response } from "@playwright/test";
 import { startGame } from "../../src/lib/game/start-core.ts";
 import { publishMysteryDefinition, type PublicationBinding } from "../../src/lib/mystery-content/publication.ts";
 import { PRIVATE_BUCKET, loadTrustedPublicMystery, loadTrustedPublishedMystery } from "../../src/lib/mystery-content/trusted-loader-core.ts";
@@ -226,12 +226,12 @@ async function createParty(page: Page, expectedTitle?: string) {
   return { code: code!, partyPath: partyPath! };
 }
 
-async function joinAsGuest(browser: Browser, code: string, name: string, mobile: boolean) {
+async function joinAsGuest(browser: Browser, code: string, name: string, mobile: boolean, staleParty?: string) {
   const context = await testContext(browser, mobile);
   const requests = watchDossierRequests(context);
   const page = await context.newPage();
   const assertNoPrivate = watchPublicResponses(page);
-  await page.goto(`/join#code=${code}`);
+  await page.goto(staleParty ? `/join?party=${staleParty}#code=${code}` : `/join#code=${code}`);
   await expect(page.getByLabel("Eight-character invitation code")).toHaveValue(code);
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
   await page.getByLabel("Your display name").fill(name);
@@ -500,6 +500,7 @@ test("gameplay content is phase-gated and principal-scoped in the browser", asyn
       return data;
     };
     const started = await startGame(before.context.partyId, before.context.partyVersion, true, {
+      gate: () => true,
       identity: async () => identity,
       snapshot,
       load: (pin) => loadTrustedPublishedMystery(pin, store),
@@ -583,8 +584,33 @@ test("gameplay content is phase-gated and principal-scoped in the browser", asyn
     await recoveredPage.getByRole("button", { name: "Lost access to your guest session? Recover it" }).click();
     await recoveredPage.getByLabel("Recovery credential").fill(credential);
     await verifiedSubmit(recoveredPage, "Recover membership");
-    await expect(recoveredPage.getByText("Recovery completed. The game has started; this page does not yet show the active game. Ask your host for help with next steps.")).toBeVisible();
-    await expect(recoveredPage.getByText("Your display name: Another lobby guest")).toBeVisible();
+    // Recovery after start routes to the recovered ACT_1 membership; the browser's other lobby stays listed.
+    await expect(recoveredPage.getByText("Playing as Gameplay Guest 1", { exact: true })).toBeVisible();
+    await expect(recoveredPage.getByRole("region", { name: "Act I" })
+      .getByRole("heading", { name: "Public announcements" })).toBeVisible();
+    await expect(recoveredPage.getByRole("navigation", { name: "Your other parties" }))
+      .toContainText("Another lobby guest");
+    // A roster change in the other party resets private views but must not strand this party's public content.
+    const recoveredAct = recoveredPage.getByRole("region", { name: "Act I" });
+    const openingScript = packageDefinition.publicEvents[0].script;
+    await expect(recoveredAct.getByText(openingScript, { exact: true })).toBeVisible({ timeout: 20_000 });
+    const otherPartyId = otherParty.partyPath.split("/").pop()!;
+    const otherVersion = async (response: Response) => {
+      if (new URL(response.url()).pathname !== "/join/sync" || !response.ok()) return null;
+      const body = await response.json().catch(() => null);
+      return body?.memberships?.find((entry: { partyId: string }) => entry.partyId === otherPartyId)?.version ?? null;
+    };
+    const otherBefore = await otherVersion(await recoveredPage.waitForResponse(
+      async (response) => await otherVersion(response) !== null, { timeout: 15_000 }));
+    const otherRosterChanged = recoveredPage.waitForResponse(async (response) => {
+      const version = await otherVersion(response);
+      return version !== null && version !== otherBefore;
+    }, { timeout: 30_000 });
+    const thirdGuest = await joinAsGuest(browser, otherParty.code, "Third lobby guest", mobile);
+    contexts.push(thirdGuest.context);
+    await otherRosterChanged;
+    await expect(recoveredAct.getByText(openingScript, { exact: true })).toBeVisible();
+    await expect(recoveredAct.getByText("Checking public content…", { exact: true })).toHaveCount(0);
     const rebound = await check(recoveredPage, party.partyPath, "own-content");
     expect(rebound.context.participantId).toBe(guestOwn.context.participantId);
     expect(rebound.content).toEqual(guestOwn.content);
@@ -801,8 +827,11 @@ test("activated published and legacy lobbies render and synchronize without priv
     activateLocal(ref);
     await hostPage.goto(legacy.partyPath);
     await expect(hostPage.getByRole("heading", { name: "Blackwood Affair" })).toBeVisible();
-    const legacyGuest = await joinAsGuest(browser, legacy.code, "Legacy Guest", mobile);
+    // The join link carries a stale party the guest is not a member of; the joined party replaces it.
+    const legacyGuest = await joinAsGuest(browser, legacy.code, "Legacy Guest", mobile, randomUUID());
     guestContexts.push(legacyGuest.context);
+    const legacyId = legacy.partyPath.split("/").pop()!;
+    await expect.poll(() => new URL(legacyGuest.page.url()).searchParams.get("party")).toBe(legacyId);
     await expect(hostPage.getByRole("heading", { name: "Players (1/8)" })).toBeVisible({ timeout: 15_000 });
     const legacyRow = hostPage.getByRole("list").filter({
       has: hostPage.getByRole("button", { name: "Save assignment" }),
@@ -810,6 +839,8 @@ test("activated published and legacy lobbies render and synchronize without priv
     await legacyRow.getByLabel("Assigned public character").selectOption("vivienne");
     await legacyRow.getByRole("button", { name: "Save assignment" }).click();
     await expect(legacyGuest.page.getByRole("heading", { name: "Vivienne Blackwood" })).toBeVisible({ timeout: 15_000 });
+    await legacyGuest.page.reload();
+    await expect(legacyGuest.page.getByText("Your display name: Legacy Guest")).toBeVisible();
     expectUnavailable(await dossier(legacyGuest.page, legacy.partyPath));
 
     await hostPage.goto("/host");

@@ -13,6 +13,8 @@ type StartArgs = Readonly<{
   p_character_ids: readonly string[] | null;
 }>;
 type Dependencies = Readonly<{
+  /** Owner-controlled release gate; anything other than `true` fails closed. */
+  gate(): boolean;
   identity(): Promise<Identity | null>;
   snapshot(partyId: string, hostId: string): Promise<unknown>;
   load(pin: PublishedVersionRef): Promise<TrustedPackageLoadResult>;
@@ -21,8 +23,27 @@ type Dependencies = Readonly<{
 
 export type StartResult =
   | Readonly<{ kind: "started" | "already_started"; version: number; phaseStartedAt: string }>
-  | Readonly<{ kind: "conflict" | "not_ready" | "unavailable" | "unknown" }>;
+  | Readonly<{ kind: "conflict" | "not_ready" | "unavailable" | "unknown" | "disabled" }>;
 
+/**
+ * The start release gate is a server-only deployment setting. It is enabled
+ * only by the exact value `true`; unset, empty, differently cased, padded or
+ * any other value leaves start disabled.
+ */
+export const START_GATE_VARIABLE = "GAME_START_ENABLED";
+export function startGateEnabled(value: unknown): boolean {
+  return value === "true";
+}
+
+function gateOpen(dependencies: Dependencies): boolean {
+  try {
+    return typeof dependencies.gate === "function" && dependencies.gate() === true;
+  } catch {
+    return false;
+  }
+}
+
+const disabled: StartResult = { kind: "disabled" };
 const unavailable: StartResult = { kind: "unavailable" };
 const unknown: StartResult = { kind: "unknown" };
 const validVersion = (value: unknown): value is number =>
@@ -83,6 +104,8 @@ function parseResult(raw: unknown, expectedVersion: number): StartResult {
 export async function startGame(
   partyId: unknown, expectedVersion: unknown, confirmed: unknown, dependencies: Dependencies,
 ): Promise<StartResult> {
+  // Checked before any read, and again immediately before the only mutation.
+  if (!gateOpen(dependencies)) return disabled;
   if (!validPartyId(partyId) || !validVersion(expectedVersion) || confirmed !== true) return unavailable;
   const id = partyId.toLowerCase();
   let args: StartArgs;
@@ -113,6 +136,7 @@ export async function startGame(
   } catch {
     return unavailable;
   }
+  if (!gateOpen(dependencies)) return disabled;
   // A transport failure or malformed response may follow a committed transaction.
   try {
     return parseResult(await dependencies.start(args), expectedVersion);
