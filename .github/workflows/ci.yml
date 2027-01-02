@@ -155,6 +155,10 @@ jobs:
         env:
           INTEGRATION_RUNS: ${{ inputs.integration_runs || '1' }}
         run: npm run local:supabase -- browser --reuse --runs="$INTEGRATION_RUNS"
+      # The only run with the start release gate on: a separate app server on the
+      # same disposable stack, exercising the confirmed host start action.
+      - name: Run gate-enabled start tests
+        run: npm run local:supabase -- browser --reuse --start-enabled
       # Screenshots below are taken only in verified synthetic states, before
       # any invitation or recovery token is displayed. Never upload all test-results.
       - name: Upload allowlisted host and guest UI evidence
