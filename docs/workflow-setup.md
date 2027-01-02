@@ -1,6 +1,6 @@
 # GitHub agent and CI operations
 
-This repository uses a **human-supervised issue → Copilot agent → PR → CI → human merge** workflow. This is the current operating procedure, not an account-setup diary. Repo and agent rules are in [`.github/copilot-instructions.md`](../.github/copilot-instructions.md). Production changes and publications are separately governed by [Production operations](production-operations.md).
+This repository uses a **human-supervised issue → agent → PR → CI → human merge** workflow. The agent is either Claude Code, working from the `okp-agent` fork with independent Codex review (below), or GitHub Copilot coding agent. This is the current operating procedure, not an account-setup diary. Repo and agent rules are in [`.github/copilot-instructions.md`](../.github/copilot-instructions.md). Production changes and publications are separately governed by [Production operations](production-operations.md).
 
 ## Everyday workflow
 
@@ -10,6 +10,15 @@ This repository uses a **human-supervised issue → Copilot agent → PR → CI 
 4. Require current-head-SHA checks; review risky changes manually. A Vercel preview is not Production, and a merge is not evidence of a Production migration or smoke test. Never fix failures by disabling tests or weakening authorization.
 5. Mark a draft ready only after review handoff; a human performs any required review/merge. **Never auto-merge to `main`.** Keep branch protection, required checks, no force-push/delete and limited GitHub Actions permissions intact.
 6. Owner handles Production migrations, Auth hooks, deployment, publisher provisioning and each content publication as separate approvals and verifications. Keep agents and CI away from Production credentials.
+
+## Claude implementation with Codex review
+
+Operational since AW3 ([engineering record](https://github.com/benburleson/one-killer-party/issues/111)):
+
+1. Claude works in the Standard agent macOS account as `okp-agent`, on a branch of the fork, and opens a PR upstream. Candidate code runs only in the dev container.
+2. Once CI on the PR head has finished, run [`tools/dev-agent/review/review-pr.sh <pr>`](../tools/dev-agent/review/README.md) from an up-to-date `main` checkout. Codex reviews the exact head read-only and posts a comment and an informational `codex-review` status.
+3. Fix blocking findings with new commits, or with fix PRs into the PR branch, and review again. At most 3 rounds; after that, open findings go to the owner, and only the owner authorizes another round.
+4. The owner merges. A merge without a Codex `approve` is recorded as owner-accepted, not reviewer-approved. The agent never pushes upstream, approves or merges.
 
 ## CI and previews
 
