@@ -1,6 +1,15 @@
 import { defineConfig } from "@playwright/test";
 
 const integration = process.env.PLAYWRIGHT_LOCAL_SUPABASE === "1";
+// The start release gate is opened only for the separate gate-enabled suite on
+// a disposable local stack; every other run keeps the deployment default (off).
+const startGate = process.env.GAME_START_ENABLED;
+if (startGate !== undefined && !(integration && startGate === "true")) {
+  throw new Error("GAME_START_ENABLED may only be set to true for the disposable local gate-enabled suite.");
+}
+const gateEnabled = integration && startGate === "true";
+const desktop = { viewport: { width: 1280, height: 720 } };
+const mobile = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 if (integration) process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
 
 if (
@@ -27,36 +36,15 @@ export default defineConfig({
     screenshot: "off",
     video: "off",
   },
-  projects: integration ? [
-    {
-      name: "integration-desktop",
-      testMatch: "**/*.integration.spec.ts",
-      use: { viewport: { width: 1280, height: 720 } },
-    },
-    {
-      name: "integration-mobile",
-      testMatch: "**/*.integration.spec.ts",
-      use: {
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-      },
-    },
+  projects: gateEnabled ? [
+    { name: "gate-enabled-desktop", testMatch: "**/*.gate.spec.ts", use: desktop },
+    { name: "gate-enabled-mobile", testMatch: "**/*.gate.spec.ts", use: mobile },
+  ] : integration ? [
+    { name: "integration-desktop", testMatch: "**/*.integration.spec.ts", use: desktop },
+    { name: "integration-mobile", testMatch: "**/*.integration.spec.ts", use: mobile },
   ] : [
-    {
-      name: "desktop-chromium",
-      testIgnore: "**/*.integration.spec.ts",
-      use: { viewport: { width: 1280, height: 720 } },
-    },
-    {
-      name: "mobile-chromium",
-      testIgnore: "**/*.integration.spec.ts",
-      use: {
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-      },
-    },
+    { name: "desktop-chromium", testIgnore: ["**/*.integration.spec.ts", "**/*.gate.spec.ts"], use: desktop },
+    { name: "mobile-chromium", testIgnore: ["**/*.integration.spec.ts", "**/*.gate.spec.ts"], use: mobile },
   ],
   webServer: {
     command: "npm run start",
