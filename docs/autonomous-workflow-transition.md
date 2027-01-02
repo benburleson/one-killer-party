@@ -1,6 +1,6 @@
 # Autonomous workflow transition (AW)
 
-**Status:** target decisions agreed; implementation and activation pending. Pause gameplay work now, preserve existing branches/issues and record outstanding state before resuming. Do not infer deployed state from source. Current [workflow setup](workflow-setup.md) and [Production operations](production-operations.md) remain authoritative until explicit capability activation. This documentation does not authorize production actions.
+**Status:** AW1 to AW3 complete; AW4 to AW8 not started. The AW3 review loop is operational with human merges; evidence is in the [AW3 engineering record](https://github.com/benburleson/one-killer-party/issues/111). Target decisions for later phases are agreed; their implementation and activation are pending. Pause gameplay work now, preserve existing branches/issues and record outstanding state before resuming. Do not infer deployed state from source. Current [workflow setup](workflow-setup.md) and [Production operations](production-operations.md) remain authoritative until explicit capability activation. This documentation does not authorize production actions.
 
 <!-- AW2-AMENDMENT-EFFECTIVE -->
 
